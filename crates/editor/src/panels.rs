@@ -8285,27 +8285,41 @@ impl EditorUi {
         }
     }
 
-    /// Edit Form > Flip on the selected mesh(es) or warp, one undo step.
+    /// Edit Form > Flip Horizontally / Vertically on the selected mesh(es)
+    /// or warp: each in place, across its own centre, one undo step.
     fn flip_selection(&mut self, horizontal: bool) {
-        self.flip_selection_with(horizontal, !horizontal, &[]);
+        self.flip_selection_with(horizontal, !horizontal, true, &[]);
     }
 
     /// The Flip dialog's run: horizontally and/or vertically, each object
-    /// across its parent's frame, then the keys on `reflect` turned around
-    /// on the flipped objects and everything inside them, one undo step.
-    fn flip_selection_with(&mut self, horizontal: bool, vertical: bool, reflect: &[usize]) {
+    /// `in_place` across its own centre or else across its parent's frame
+    /// (Cubism's Invert, which carries a copied eye to the other side),
+    /// then the keys on `reflect` turned around on the flipped objects and
+    /// everything inside them, one undo step.
+    fn flip_selection_with(
+        &mut self,
+        horizontal: bool,
+        vertical: bool,
+        in_place: bool,
+        reflect: &[usize],
+    ) {
         let targets = self.flip_targets();
         let Some(s) = &mut self.session else { return };
         let mut n = 0;
         let mut reflected = 0;
+        let flip = if in_place {
+            ayatsuri_core::edit::flip_object_in_place
+        } else {
+            ayatsuri_core::edit::flip_object
+        };
         s.edit(|m| {
             for &t in &targets {
                 let mut did = false;
                 if horizontal {
-                    did |= ayatsuri_core::edit::flip_object(m, t, true);
+                    did |= flip(m, t, true);
                 }
                 if vertical {
-                    did |= ayatsuri_core::edit::flip_object(m, t, false);
+                    did |= flip(m, t, false);
                 }
                 if did {
                     n += 1;
@@ -21850,7 +21864,7 @@ mod palette_pick_tests {
     }
 
     #[test]
-    fn a_picked_group_flips_across_the_canvas_centre() {
+    fn a_picked_group_flips_in_place_or_across_the_canvas_centre() {
         use ayatsuri_core::edit::{NewDeformer, create_deformer};
         let mut m = Model::new();
         // model units: the canvas centre is at x = 1.5
@@ -21880,10 +21894,15 @@ mod palette_pick_tests {
         };
         let (l, r) = (span(&mut ed, 0), span(&mut ed, 1));
         let mid2 = 3.0;
-        ed.flip_selection(true);
         let near =
             |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
-        // each across the canvas centre, as under no deformer: they swap sides
+        // the menu's flip: each in place, so a symmetric grid keeps its span
+        ed.flip_selection(true);
+        let (l1, r1) = (span(&mut ed, 0), span(&mut ed, 1));
+        assert!(near(l1, l) && near(r1, r), "{l:?} {r:?} -> {l1:?} {r1:?}");
+        // the dialog's within-the-parent flip: each across the canvas
+        // centre, as under no deformer, so they swap sides
+        ed.flip_selection_with(true, false, false, &[]);
         let (l2, r2) = (span(&mut ed, 0), span(&mut ed, 1));
         assert!(near(l2, (mid2 - l.1, mid2 - l.0)), "{l:?} -> {l2:?}");
         assert!(near(r2, (mid2 - r.1, mid2 - r.0)), "{r:?} -> {r2:?}");

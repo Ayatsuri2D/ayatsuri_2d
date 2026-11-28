@@ -3391,7 +3391,49 @@ fn warp_inverse(
 /// mirror. Parts are refused.
 pub fn flip_object(model: &mut Model, target: Target, horizontal: bool) -> bool {
     let Some((ax, ay)) = mirror_axis2(model, target) else { return false };
-    let mid2 = if horizontal { ax } else { ay };
+    flip_across(model, target, horizontal, if horizontal { ax } else { ay })
+}
+
+/// Edit Form > Flip Horizontally / Vertically: `flip_object` across the
+/// object's own centre instead, the middle of its default form (the one
+/// on the keys at the parameters' defaults, else its first), every keyform
+/// across that same line. The object mirrors where it is and its keyed
+/// slides mirror around it, so a lopsided slide still does not drift.
+pub fn flip_object_in_place(model: &mut Model, target: Target, horizontal: bool) -> bool {
+    // a rotation deformer mirrors through its flag, no line needed
+    let mid2 = own_axis2(model, target, horizontal).unwrap_or(0.0);
+    flip_across(model, target, horizontal, mid2)
+}
+
+/// Twice the line the object's own default form is centred on, along the
+/// flipped axis, in its own space.
+fn own_axis2(model: &Model, target: Target, horizontal: bool) -> Option<f32> {
+    let (pos, stride): (&[f32], usize) = match target {
+        Target::ArtMesh(i) => {
+            let m = model.art_meshes.get(i)?;
+            (&m.positions, (m.vertex_count as usize).checked_mul(2)?)
+        }
+        Target::Deformer(i) => match &model.deformers.get(i)?.kind {
+            DeformerKind::Warp(w) => (&w.positions, w.grid_points().checked_mul(2)?),
+            _ => return None,
+        },
+        Target::Part(_) => return None,
+    };
+    let defaults: Vec<f32> = model.parameters.iter().map(|p| p.default).collect();
+    let k = crate::keyform::keyform_at(model, target, &defaults).unwrap_or(0);
+    let at = k.checked_mul(stride)?;
+    let form = pos.get(at..at.checked_add(stride)?).or_else(|| pos.get(..stride))?;
+    let axis = if horizontal { 0 } else { 1 };
+    let (lo, hi) = form
+        .iter()
+        .skip(axis)
+        .step_by(2)
+        .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    (lo <= hi).then_some(lo + hi)
+}
+
+/// The flip itself, every keyform mirrored across the line at `mid2 / 2`.
+fn flip_across(model: &mut Model, target: Target, horizontal: bool, mid2: f32) -> bool {
     let rotations = match target {
         Target::Deformer(d) => rotations_in(model, d),
         _ => Vec::new(),
@@ -6049,6 +6091,21 @@ mod tests {
         m.art_meshes[0].positions = vec![2.0, 0.0, 5.0, 0.0];
         assert!(flip_object(&mut m, Target::ArtMesh(0), true));
         assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn flip_in_place_mirrors_around_the_default_form() {
+        let mut m = test_model();
+        // the default form (key 0 of A at its default 0) is the point at
+        // x = 2, wherever the canvas centre is: it stays, the slide to 5
+        // becomes a slide to -1
+        m.canvas.width = 40.0;
+        m.art_meshes[0].positions = vec![2.0, 0.0, 5.0, 0.0];
+        assert!(flip_object_in_place(&mut m, Target::ArtMesh(0), true));
+        assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, -1.0, 0.0]);
+        assert!(flip_object_in_place(&mut m, Target::ArtMesh(0), true));
+        assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, 5.0, 0.0], "flipping back");
+        assert!(!flip_object_in_place(&mut m, Target::Part(0), true));
     }
 
     #[test]

@@ -84,6 +84,8 @@ struct Corners {
 pub(super) struct FlipDlg {
     horizontal: bool,
     vertical: bool,
+    /// Across the object's own centre, else within its parent's frame.
+    in_place: bool,
     params: Vec<(usize, bool)>,
 }
 
@@ -92,6 +94,7 @@ impl FlipDlg {
         Self {
             horizontal,
             vertical: !horizontal,
+            in_place: true,
             params: params.into_iter().map(|p| (p, false)).collect(),
         }
     }
@@ -1322,6 +1325,20 @@ impl EditorUi {
                         ui.checkbox(&mut f.vertical, crate::i18n::tr("Flip vertically"));
                     });
                     ui.end_row();
+                    ui.label(crate::i18n::tr("Position"));
+                    ui.vertical(|ui| {
+                        ui.radio_value(
+                            &mut f.in_place,
+                            true,
+                            crate::i18n::tr("In place, across its own centre"),
+                        );
+                        ui.radio_value(
+                            &mut f.in_place,
+                            false,
+                            crate::i18n::tr("Within the parent deformer, across its frame"),
+                        );
+                    });
+                    ui.end_row();
                     ui.label(crate::i18n::tr("Parameters to reflect"));
                     ui.vertical(|ui| {
                         if f.params.is_empty() {
@@ -1333,7 +1350,7 @@ impl EditorUi {
                     });
                     ui.end_row();
                 });
-                ui.weak(crate::i18n::tr("Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does."));
+                ui.weak(crate::i18n::tr("Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does."));
                 if ui
                     .add_enabled(f.horizontal || f.vertical, egui::Button::new(crate::i18n::tr("OK")))
                     .clicked()
@@ -1342,11 +1359,11 @@ impl EditorUi {
                 }
             });
             if run {
-                let (h, v) = (f.horizontal, f.vertical);
+                let (h, v, in_place) = (f.horizontal, f.vertical, f.in_place);
                 let reflect: Vec<usize> =
                     f.params.iter().filter(|(_, on)| *on).map(|(p, _)| *p).collect();
                 self.pmenu.flip = None;
-                self.flip_selection_with(h, v, &reflect);
+                self.flip_selection_with(h, v, in_place, &reflect);
             } else if !open {
                 self.pmenu.flip = None;
             }
