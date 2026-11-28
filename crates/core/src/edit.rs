@@ -942,7 +942,7 @@ fn map_child(model: &mut Model, c: Child, f: &dyn Fn(f32, f32) -> (f32, f32)) {
 }
 
 /// Whether `d` is `target` or sits somewhere under it.
-pub(crate) fn deformer_under(model: &Model, d: usize, target: usize) -> bool {
+pub fn deformer_under(model: &Model, d: usize, target: usize) -> bool {
     let mut cur = Some(d as u32);
     let mut hops = 0;
     while let Some(c) = cur {
@@ -3377,13 +3377,21 @@ fn warp_inverse(
     p
 }
 
-/// Edit Form > Flip: mirror a mesh or deformer across its own centre, every
-/// keyform, horizontally or vertically. Whatever a deformer holds flips
-/// with it. A rotation deformer turns the other way and mirrors through its
-/// Reflect X / Y flag (Cubism's own way to mirror one), and every rotation
-/// deformer inside a flipped deformer does the same, measured on the model
-/// at rest so nested rigs come out as a true mirror. Parts are refused.
+/// Edit Form > Flip: mirror a mesh or deformer, every keyform, horizontally
+/// or vertically, across what Cubism's Invert mirrors across: the centre of
+/// the parent warp's frame, the parent rotation deformer's fulcrum, or the
+/// canvas centre for an object under no deformer. Every keyform mirrors
+/// across that one line, so a warp keyed to slide further one way than the
+/// other (an iris that has more room on the nose side) does not drift
+/// sideways as it would across the box of all its keyforms. Whatever a
+/// deformer holds flips with it. A rotation deformer turns the other way
+/// and mirrors through its Reflect X / Y flag (Cubism's own way to mirror
+/// one), and every rotation deformer inside a flipped deformer does the
+/// same, measured on the model at rest so nested rigs come out as a true
+/// mirror. Parts are refused.
 pub fn flip_object(model: &mut Model, target: Target, horizontal: bool) -> bool {
+    let Some((ax, ay)) = mirror_axis2(model, target) else { return false };
+    let mid2 = if horizontal { ax } else { ay };
     let rotations = match target {
         Target::Deformer(d) => rotations_in(model, d),
         _ => Vec::new(),
@@ -3404,7 +3412,7 @@ pub fn flip_object(model: &mut Model, target: Target, horizontal: bool) -> bool 
             // its centre is its origin, which stays
             true
         }
-        _ => mirror_positions(model, target, horizontal),
+        _ => mirror_positions(model, target, horizontal, mid2),
     };
     if !mirrored {
         return false;
@@ -3488,10 +3496,10 @@ pub fn culled_meshes(model: &Model) -> Vec<usize> {
         .collect()
 }
 
-/// Flip a warp's grid across its centre, every keyform, while everything
-/// it holds stays where it is on screen (Ctrl, as Ctrl+drag): what it holds
-/// is carried back through the grid of `keyform`, and rotation deformers
-/// inside keep their turn.
+/// Flip a warp's grid across its own centre (the middle of its grid on
+/// `keyform`), every keyform, while everything it holds stays where it is
+/// on screen (Ctrl, as Ctrl+drag): what it holds is carried back through
+/// the grid of `keyform`, and rotation deformers inside keep their turn.
 pub fn flip_warp_keep_children(
     model: &mut Model,
     deformer: usize,
@@ -3520,7 +3528,13 @@ pub fn flip_warp_keep_children(
         let p = rest_puppet(model);
         rotations.iter().filter_map(|&r| Some((r, p.rotation_state(r)?.angle))).collect()
     };
-    if !mirror_positions(model, target, horizontal) {
+    let axis = if horizontal { 0 } else { 1 };
+    let (lo, hi) = old
+        .iter()
+        .skip(axis)
+        .step_by(2)
+        .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+    if lo > hi || !mirror_positions(model, target, horizontal, lo + hi) {
         return false;
     }
     let Some((new, ..)) = grid_of(model) else { return true };
@@ -3554,8 +3568,57 @@ pub fn flip_warp_keep_children(
     true
 }
 
-/// Mirror a mesh's or warp's points across their centre, every keyform.
-fn mirror_positions(model: &mut Model, target: Target, horizontal: bool) -> bool {
+/// Twice the line a flip of `target` mirrors across, (x, y) in the object's
+/// own space: a warp's children live in its grid's 0..1, so its frame's
+/// centre is 0.5; a rotation or bone deformer's children sit around its
+/// fulcrum at 0; an object under no deformer mirrors across the canvas
+/// centre, in model units. Parts have no points to mirror.
+fn mirror_axis2(model: &Model, target: Target) -> Option<(f32, f32)> {
+    let parent = match target {
+        Target::ArtMesh(i) => model.art_meshes.get(i)?.parent_deformer,
+        Target::Deformer(i) => model.deformers.get(i)?.parent_deformer,
+        Target::Part(_) => return None,
+    };
+    Some(match parent.and_then(|p| model.deformers.get(p as usize)).map(|d| &d.kind) {
+        Some(DeformerKind::Warp(_)) => (1.0, 1.0),
+        Some(DeformerKind::Rotation(_) | DeformerKind::Bone(_)) => (0.0, 0.0),
+        None => {
+            let c = model.canvas;
+            let ppu = c.pixels_per_unit.max(1e-6);
+            ((c.width - 2.0 * c.origin_x) / ppu, (c.height - 2.0 * c.origin_y) / ppu)
+        }
+    })
+}
+
+/// The Invert dialog's "Parameters to reflect": the keys on `param` turn
+/// around on `target` and on everything inside it, so an object flipped
+/// after being keyed left and right still moves the way its twin does (both
+/// eyes look right at ParamEyeBallX 1). Returns how many objects changed.
+pub fn reflect_keys_under(model: &mut Model, target: Target, param: usize) -> usize {
+    let mut targets = vec![target];
+    if let Target::Deformer(d) = target {
+        targets.extend(
+            (0..model.deformers.len())
+                .filter(|&x| x != d && deformer_under(model, x, d))
+                .map(Target::Deformer),
+        );
+        targets.extend(
+            model
+                .art_meshes
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| {
+                    m.parent_deformer.is_some_and(|p| deformer_under(model, p as usize, d))
+                })
+                .map(|(i, _)| Target::ArtMesh(i)),
+        );
+    }
+    targets.into_iter().filter(|&t| crate::keyform::reflect_keys(model, t, param)).count()
+}
+
+/// Mirror a mesh's or warp's points across the line at `mid2 / 2` on the
+/// flipped axis, every keyform.
+fn mirror_positions(model: &mut Model, target: Target, horizontal: bool, mid2: f32) -> bool {
     let pos: &mut Vec<f32> = match target {
         Target::ArtMesh(i) => match model.art_meshes.get_mut(i) {
             Some(m) => &mut m.positions,
@@ -3568,15 +3631,9 @@ fn mirror_positions(model: &mut Model, target: Target, horizontal: bool) -> bool
         Target::Part(_) => return false,
     };
     let axis = if horizontal { 0 } else { 1 };
-    let (lo, hi) = pos
-        .iter()
-        .skip(axis)
-        .step_by(2)
-        .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
-    if lo > hi {
+    if pos.len() < 2 {
         return false;
     }
-    let mid2 = lo + hi;
     for v in pos.iter_mut().skip(axis).step_by(2) {
         *v = mid2 - *v;
     }
@@ -5980,10 +6037,55 @@ mod tests {
     #[test]
     fn flip_mirrors_across_the_centre() {
         let mut m = test_model();
-        // keyform xs are 0 and 2: centre 1, so they swap
+        // under no deformer: across the canvas centre, here x = 1, so the
+        // keyform xs 0 and 2 swap
+        m.canvas.width = 2.0;
         assert!(flip_object(&mut m, Target::ArtMesh(0), true));
         assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, 0.0, 0.0]);
         assert!(!flip_object(&mut m, Target::Part(0), true));
+        // a keyed slide that goes further one way: the default form stays
+        // put instead of drifting towards the longer side
+        m.canvas.width = 4.0;
+        m.art_meshes[0].positions = vec![2.0, 0.0, 5.0, 0.0];
+        assert!(flip_object(&mut m, Target::ArtMesh(0), true));
+        assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, -1.0, 0.0]);
+    }
+
+    #[test]
+    fn reflecting_under_a_deformer_turns_its_keys_and_what_it_holds() {
+        let mut m = test_model();
+        let w = create_deformer(
+            &mut m,
+            NewDeformer::Warp { rows: 1, cols: 1 },
+            &[Child::Mesh(0)],
+            None,
+            (-1.0, -1.0, 3.0, 1.0),
+            None,
+            "W".into(),
+        )
+        .unwrap();
+        // the warp keyed on A as well: its second form slid right by one
+        let DeformerKind::Warp(g) = &mut m.deformers[w].kind else { panic!("a warp") };
+        let rest = g.positions.clone();
+        let mut slid = rest.clone();
+        for x in slid.iter_mut().step_by(2) {
+            *x += 1.0;
+        }
+        g.positions.extend(slid.iter().copied());
+        g.opacities = vec![1.0, 1.0];
+        m.deformers[w].binding = Binding {
+            curves: Vec::new(),
+            axes: vec![BindingAxis { parameter: 0, keys: vec![0.0, 1.0] }],
+        };
+        let mesh_before = m.art_meshes[0].positions.clone();
+        // the warp and the mesh inside it both turn their keys around
+        assert_eq!(reflect_keys_under(&mut m, Target::Deformer(w), 0), 2);
+        let DeformerKind::Warp(g) = &m.deformers[w].kind else { panic!("a warp") };
+        assert_eq!(g.positions, [slid, rest].concat());
+        let n = mesh_before.len() / 2;
+        assert_eq!(m.art_meshes[0].positions, [&mesh_before[n..], &mesh_before[..n]].concat());
+        // a parameter nothing is keyed on changes nothing
+        assert_eq!(reflect_keys_under(&mut m, Target::Deformer(w), 1), 0);
     }
 
     #[test]
@@ -6251,18 +6353,22 @@ mod tests {
     fn flipping_a_warp_mirrors_the_rotations_inside_it() {
         for horizontal in [true, false] {
             let (mut m, warp, _) = nested_rig();
+            // the warp sits under no deformer: it mirrors across the canvas
+            // centre, here (3, 1) in model units
+            m.canvas = Canvas {
+                pixels_per_unit: 2.0,
+                origin_x: 1.0,
+                origin_y: 0.0,
+                width: 14.0,
+                height: 4.0,
+            };
             let before = mesh_world(&m);
-            // the warp's grid mirrors across its own middle
-            let grid = rest_puppet(&m).warp_grid(warp).unwrap().0.to_vec();
-            let axis = if horizontal { 0 } else { 1 };
-            let vals: Vec<f32> = grid.iter().skip(axis).step_by(2).copied().collect();
-            let lo = vals.iter().copied().fold(f32::MAX, f32::min);
-            let hi = vals.iter().copied().fold(f32::MIN, f32::max);
+            let mid2 = if horizontal { 6.0 } else { 2.0 };
             assert!(flip_object(&mut m, Target::Deformer(warp), horizontal));
             let after = mesh_world(&m);
             let moved = before.iter().zip(&after).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
             assert!(moved > 0.05, "the flip moved the mesh ({moved})");
-            for (a, b) in mirrored(&before, horizontal, lo + hi).iter().zip(&after) {
+            for (a, b) in mirrored(&before, horizontal, mid2).iter().zip(&after) {
                 assert!((a - b).abs() < 1e-3, "{horizontal}: {a} vs {b}");
             }
         }

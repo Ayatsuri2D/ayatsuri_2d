@@ -187,9 +187,11 @@ fn outermost(model: &ayatsuri_format::Model, picked: &[usize]) -> Vec<usize> {
 }
 
 /// (min x, min y, max x, max y) on the canvas.
+#[cfg(test)]
 type Extent = (f32, f32, f32, f32);
 
 /// An object's extent on the canvas now.
+#[cfg(test)]
 fn world_extent(puppet: &ayatsuri_core::Puppet, t: ayatsuri_core::edit::Target) -> Option<Extent> {
     use ayatsuri_core::edit::Target;
     let pts: Vec<f32> = match t {
@@ -210,34 +212,6 @@ fn world_extent(puppet: &ayatsuri_core::Puppet, t: ayatsuri_core::edit::Target) 
             Some((a, b, c, d)) => (a.min(p[0]), b.min(p[1]), c.max(p[0]), d.max(p[1])),
         })
     })
-}
-
-/// An object's parent deformer and its middle in that parent's space, for
-/// turning a canvas move into the object's own.
-fn local_centre(
-    puppet: &ayatsuri_core::Puppet,
-    t: ayatsuri_core::edit::Target,
-) -> Option<(Option<u32>, (f32, f32))> {
-    use ayatsuri_core::edit::Target;
-    let model = puppet.model();
-    let mean = |v: &[f32]| {
-        let (xy, _) = v.as_chunks::<2>();
-        let n = xy.len().max(1) as f32;
-        xy.iter().fold((0.0, 0.0), |(x, y), p| (x + p[0] / n, y + p[1] / n))
-    };
-    match t {
-        Target::ArtMesh(i) => {
-            Some((model.art_meshes.get(i)?.parent_deformer, mean(&puppet.mesh_local_positions(i)?)))
-        }
-        Target::Deformer(d) => {
-            let parent = model.deformers.get(d)?.parent_deformer;
-            match puppet.warp_local_grid(d) {
-                Some(g) => Some((parent, mean(&g))),
-                None => Some((parent, puppet.rotation_local_origin(d)?)),
-            }
-        }
-        Target::Part(_) => None,
-    }
 }
 
 /// What the canvas menu needs to know, read before it is drawn.
@@ -4036,6 +4010,20 @@ impl EditorUi {
                                 ui.close();
                                 self.flip_selection(horizontal);
                             }
+                        }
+                        if ui
+                            .add_enabled(
+                                flippable,
+                                egui::Button::new(crate::i18n::tr("Flip…"))
+                                    .shortcut_text(self.sc("flip-dlg")),
+                            )
+                            .on_hover_text(crate::i18n::tr(
+                                "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does",
+                            ))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_flip_dialog(true);
                         }
                         // the warp alone, what it holds staying put (Ctrl)
                         let warp_sel = self.session.as_ref().is_some_and(|s| {
@@ -8017,6 +8005,7 @@ impl EditorUi {
             }
             "flip-h" if self.edit_target().is_some() => self.flip_selection(true),
             "flip-v" if self.edit_target().is_some() => self.flip_selection(false),
+            "flip-dlg" if self.edit_target().is_some() => self.open_flip_dialog(true),
             "flip-h-only" if have => self.flip_warps_only(true),
             "merge-vertices" if have => self.merge_picked_points(),
             "flip-v-only" if have => self.flip_warps_only(false),
@@ -8279,82 +8268,50 @@ impl EditorUi {
         }
     }
 
-    /// Edit Form > Flip on the selected mesh(es) or warp, one undo step.
-    fn flip_selection(&mut self, horizontal: bool) {
+    /// What Edit Form > Flip works on: the selected deformers (only the
+    /// outermost, one inside another flips with it already; a selected
+    /// deformer flips with its pick, never with meshes left picked from
+    /// before), else the selected meshes.
+    fn flip_targets(&self) -> Vec<ayatsuri_core::edit::Target> {
         use ayatsuri_core::edit::Target;
-        // a selected deformer flips with its pick, never with meshes left
-        // picked from before
-        // only the outermost: one inside another flips with it already
         let defs = match &self.session {
             Some(s) => outermost(s.puppet.model(), &def_group(self.selected, &self.def_pick)),
             None => Vec::new(),
         };
-        let targets: Vec<Target> = if defs.is_empty() {
+        if defs.is_empty() {
             self.selection_meshes().into_iter().map(Target::ArtMesh).collect()
         } else {
             defs.into_iter().map(Target::Deformer).collect()
-        };
+        }
+    }
+
+    /// Edit Form > Flip on the selected mesh(es) or warp, one undo step.
+    fn flip_selection(&mut self, horizontal: bool) {
+        self.flip_selection_with(horizontal, !horizontal, &[]);
+    }
+
+    /// The Flip dialog's run: horizontally and/or vertically, each object
+    /// across its parent's frame, then the keys on `reflect` turned around
+    /// on the flipped objects and everything inside them, one undo step.
+    fn flip_selection_with(&mut self, horizontal: bool, vertical: bool, reflect: &[usize]) {
+        let targets = self.flip_targets();
         let Some(s) = &mut self.session else { return };
-        // several objects flip as one, across the middle of them all: each
-        // mirrors across its own centre, then moves to its mirrored place
-        let shifts: Vec<(Target, f32, f32)> = if targets.len() > 1 {
-            let centres: Vec<(Target, Option<Extent>)> =
-                targets.iter().map(|&t| (t, world_extent(&s.puppet, t))).collect();
-            let all = centres.iter().filter_map(|(_, e)| *e).fold(None, |acc, e| {
-                Some(match acc {
-                    None => e,
-                    Some((a, b, c, d)) => {
-                        (f32::min(a, e.0), f32::min(b, e.1), f32::max(c, e.2), f32::max(d, e.3))
-                    }
-                })
-            });
-            match all {
-                Some((x0, y0, x1, y1)) => centres
-                    .into_iter()
-                    .filter_map(|(t, e)| {
-                        let (ex0, ey0, ex1, ey1) = e?;
-                        let (gx, gy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-                        let (ox, oy) = ((ex0 + ex1) / 2.0, (ey0 + ey1) / 2.0);
-                        let (wx, wy) = if horizontal {
-                            (2.0 * (gx - ox), 0.0)
-                        } else {
-                            (0.0, 2.0 * (gy - oy))
-                        };
-                        let (parent, (px, py)) = local_centre(&s.puppet, t)?;
-                        let (dx, dy) = parent_delta(&s.puppet, parent, px, py, wx, wy);
-                        Some((t, dx, dy))
-                    })
-                    .collect(),
-                None => Vec::new(),
-            }
-        } else {
-            Vec::new()
-        };
         let mut n = 0;
+        let mut reflected = 0;
         s.edit(|m| {
             for &t in &targets {
-                n += ayatsuri_core::edit::flip_object(m, t, horizontal) as usize;
-            }
-            for &(t, dx, dy) in &shifts {
-                match t {
-                    Target::ArtMesh(i) => {
-                        let count = m.art_meshes.get(i).map_or(0, |a| a.vertex_count as usize);
-                        let moves: Vec<(usize, f32, f32)> =
-                            (0..count).map(|v| (v, dx, dy)).collect();
-                        ayatsuri_core::edit::move_vertices(m, i, &moves);
+                let mut did = false;
+                if horizontal {
+                    did |= ayatsuri_core::edit::flip_object(m, t, true);
+                }
+                if vertical {
+                    did |= ayatsuri_core::edit::flip_object(m, t, false);
+                }
+                if did {
+                    n += 1;
+                    for &p in reflect {
+                        reflected += ayatsuri_core::edit::reflect_keys_under(m, t, p);
                     }
-                    Target::Deformer(d) => match m.deformers.get(d).map(|x| &x.kind) {
-                        Some(DeformerKind::Warp(w)) => {
-                            let moves: Vec<(usize, f32, f32)> =
-                                (0..w.grid_points()).map(|p| (p, dx, dy)).collect();
-                            ayatsuri_core::edit::move_warp_points(m, d, None, &moves);
-                        }
-                        Some(DeformerKind::Rotation(_) | DeformerKind::Bone(_)) => {
-                            ayatsuri_core::edit::move_rotation_origin(m, d, dx, dy);
-                        }
-                        None => {}
-                    },
-                    Target::Part(_) => {}
                 }
             }
             n > 0
@@ -8362,11 +8319,60 @@ impl EditorUi {
         if n == 0 {
             log::warn!("flip works on meshes and deformers");
         } else {
-            log::info!(
-                "flipped {n} object(s) {}",
-                if horizontal { "horizontally" } else { "vertically" }
-            );
+            let how = match (horizontal, vertical) {
+                (true, true) => "both ways",
+                (true, false) => "horizontally",
+                _ => "vertically",
+            };
+            log::info!("flipped {n} object(s) {how}, keys reflected on {reflected}");
         }
+    }
+
+    /// The Flip dialog, offering the parameters the flip targets (and what
+    /// is inside them) are keyed on.
+    fn open_flip_dialog(&mut self, horizontal: bool) {
+        use ayatsuri_core::edit::Target;
+        let targets = self.flip_targets();
+        let Some(s) = &self.session else { return };
+        let m = s.puppet.model();
+        let mut params: Vec<usize> = Vec::new();
+        let mut note = |b: &ayatsuri_format::model::Binding| {
+            for a in &b.axes {
+                let p = a.parameter as usize;
+                if !params.contains(&p) {
+                    params.push(p);
+                }
+            }
+        };
+        for &t in &targets {
+            match t {
+                Target::ArtMesh(i) => {
+                    if let Some(a) = m.art_meshes.get(i) {
+                        note(&a.binding);
+                    }
+                }
+                Target::Deformer(d) => {
+                    for x in m.deformers.iter().filter(|x| {
+                        x.parent_deformer
+                            .is_some_and(|p| ayatsuri_core::edit::deformer_under(m, p as usize, d))
+                    }) {
+                        note(&x.binding);
+                    }
+                    if let Some(x) = m.deformers.get(d) {
+                        note(&x.binding);
+                    }
+                    for a in m.art_meshes.iter().filter(|a| {
+                        a.parent_deformer
+                            .is_some_and(|p| ayatsuri_core::edit::deformer_under(m, p as usize, d))
+                    }) {
+                        note(&a.binding);
+                    }
+                }
+                Target::Part(_) => {}
+            }
+        }
+        params.sort_unstable();
+        self.pmenu.flip = Some(param_menu::FlipDlg::new(horizontal, params));
     }
 
     /// Flip from a mesh row's menu: the pick it is in, or the mesh alone.
@@ -18160,6 +18166,7 @@ pub(crate) const KEY_ACTIONS: &[(&str, &str, &str, egui::Modifiers, egui::Key)] 
         ("Modeling", "artpath-create", "Create ArtPath", N, K::F35),
         ("Modeling", "flip-h", "Flip Horizontally", N, K::F35),
         ("Modeling", "flip-v", "Flip Vertically", N, K::F35),
+        ("Modeling", "flip-dlg", "Flip…", N, K::F35),
         ("Modeling", "flip-h-only", "Flip Warp Only Horizontally", N, K::F35),
         ("Modeling", "merge-vertices", "Merge Vertices", N, K::F35),
         ("Modeling", "flip-v-only", "Flip Warp Only Vertically", N, K::F35),
@@ -21843,10 +21850,18 @@ mod palette_pick_tests {
     }
 
     #[test]
-    fn a_picked_group_flips_across_its_middle() {
+    fn a_picked_group_flips_across_the_canvas_centre() {
         use ayatsuri_core::edit::{NewDeformer, create_deformer};
         let mut m = Model::new();
-        for (id, x) in [("Left", 0.0), ("Right", 2.0)] {
+        // model units: the canvas centre is at x = 1.5
+        m.canvas = ayatsuri_format::model::Canvas {
+            pixels_per_unit: 1.0,
+            origin_x: 0.0,
+            origin_y: 0.0,
+            width: 3.0,
+            height: 1.0,
+        };
+        for (id, x) in [("Left", 0.0), ("Right", 2.5)] {
             let kind = NewDeformer::Warp { rows: 1, cols: 1 };
             create_deformer(&mut m, kind, &[], None, (x, 0.0, x + 1.0, 1.0), None, id.into())
                 .unwrap();
@@ -21864,11 +21879,11 @@ mod palette_pick_tests {
                 .unwrap()
         };
         let (l, r) = (span(&mut ed, 0), span(&mut ed, 1));
-        let mid2 = l.0 + r.1;
+        let mid2 = 3.0;
         ed.flip_selection(true);
         let near =
             |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
-        // across the middle of the pair: each lands on the other's side
+        // each across the canvas centre, as under no deformer: they swap sides
         let (l2, r2) = (span(&mut ed, 0), span(&mut ed, 1));
         assert!(near(l2, (mid2 - l.1, mid2 - l.0)), "{l:?} -> {l2:?}");
         assert!(near(r2, (mid2 - r.1, mid2 - r.0)), "{r:?} -> {r2:?}");
