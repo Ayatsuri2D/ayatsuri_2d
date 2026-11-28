@@ -1720,5 +1720,10 @@
   "A blend shape parameter cannot turn a sphere.": "混合变形参数无法转动球面。",
   "The keys for {name} must be numbers, like -30, 0, 30.": "{name} 的键必须是数字，例如 -30, 0, 30。",
   "{name} already has keys on {params}; their keyforms will be overwritten.": "{name} 在 {params} 上已有键，其关键形状将被覆盖。",
-  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "默认键即正面。结果是普通的弯曲变形关键形状，因此之后可以编辑每个键。"
+  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "默认键即正面。结果是普通的弯曲变形关键形状，因此之后可以编辑每个键。",
+  "Flip…": "翻转…",
+  "Parameters to reflect": "要反转的参数",
+  "The selection is not keyed on any parameter.": "所选对象未在任何参数上设置键。",
+  "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "翻转时同时反转所选参数的键，让翻转后的副本与原件朝同一方向运动",
+  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "每个对象以其父变形器的框架（无父级时为画布中心）为轴翻转。勾选的参数的键会在翻转的对象及其内部所有对象上反转，让翻转后的副本与原件朝同一方向运动。"
 }

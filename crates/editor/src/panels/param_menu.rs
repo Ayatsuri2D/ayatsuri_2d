@@ -79,6 +79,24 @@ struct Corners {
     all: bool,
 }
 
+/// The Flip dialog's settings: which ways, and a tick per parameter whose
+/// keys turn around on the flipped objects.
+pub(super) struct FlipDlg {
+    horizontal: bool,
+    vertical: bool,
+    params: Vec<(usize, bool)>,
+}
+
+impl FlipDlg {
+    pub(super) fn new(horizontal: bool, params: Vec<usize>) -> Self {
+        Self {
+            horizontal,
+            vertical: !horizontal,
+            params: params.into_iter().map(|p| (p, false)).collect(),
+        }
+    }
+}
+
 /// The Motion Mirroring dialog's settings.
 struct Mirror {
     param: usize,
@@ -160,6 +178,7 @@ pub(super) struct ParamMenuState {
     rename: Option<(usize, String)>,
     corners: Option<Corners>,
     mirror: Option<Mirror>,
+    pub(super) flip: Option<FlipDlg>,
     curve: Option<CurveDlg>,
     /// The colour window: whose colour, and the colour now.
     custom: Option<(ColorTarget, [u8; 3])>,
@@ -1289,6 +1308,47 @@ impl EditorUi {
                 }
             } else if !open {
                 self.pmenu.curve = None;
+            }
+        }
+
+        if let Some(f) = &mut self.pmenu.flip {
+            let mut open = true;
+            let mut run = false;
+            crate::windows::Dialog::new(crate::i18n::tr("Flip")).open(&mut open).show(&ctx, |ui| {
+                crate::windows::form(ui, "flip", |ui| {
+                    ui.label(crate::i18n::tr("Flip settings"));
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut f.horizontal, crate::i18n::tr("Flip horizontally"));
+                        ui.checkbox(&mut f.vertical, crate::i18n::tr("Flip vertically"));
+                    });
+                    ui.end_row();
+                    ui.label(crate::i18n::tr("Parameters to reflect"));
+                    ui.vertical(|ui| {
+                        if f.params.is_empty() {
+                            ui.weak(crate::i18n::tr("The selection is not keyed on any parameter."));
+                        }
+                        for (p, on) in &mut f.params {
+                            ui.checkbox(on, names.get(*p).cloned().unwrap_or_default());
+                        }
+                    });
+                    ui.end_row();
+                });
+                ui.weak(crate::i18n::tr("Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does."));
+                if ui
+                    .add_enabled(f.horizontal || f.vertical, egui::Button::new(crate::i18n::tr("OK")))
+                    .clicked()
+                {
+                    run = true;
+                }
+            });
+            if run {
+                let (h, v) = (f.horizontal, f.vertical);
+                let reflect: Vec<usize> =
+                    f.params.iter().filter(|(_, on)| *on).map(|(p, _)| *p).collect();
+                self.pmenu.flip = None;
+                self.flip_selection_with(h, v, &reflect);
+            } else if !open {
+                self.pmenu.flip = None;
             }
         }
 

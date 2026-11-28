@@ -1720,5 +1720,10 @@
   "A blend shape parameter cannot turn a sphere.": "블렌드 셰이프 파라미터로는 구면을 회전할 수 없습니다.",
   "The keys for {name} must be numbers, like -30, 0, 30.": "{name}의 키는 -30, 0, 30 같은 숫자여야 합니다.",
   "{name} already has keys on {params}; their keyforms will be overwritten.": "{name}에는 이미 {params}의 키가 있습니다. 해당 키폼은 덮어쓰기됩니다.",
-  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "기본값 키가 정면입니다. 결과는 일반 워프 키폼이므로 모든 키를 나중에 편집할 수 있습니다."
+  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "기본값 키가 정면입니다. 결과는 일반 워프 키폼이므로 모든 키를 나중에 편집할 수 있습니다.",
+  "Flip…": "반전…",
+  "Parameters to reflect": "반전할 파라미터",
+  "The selection is not keyed on any parameter.": "선택한 오브젝트는 어떤 파라미터에도 키가 없습니다.",
+  "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "선택한 파라미터의 키도 뒤집어 반전합니다. 반전한 복사본이 원본과 같은 방향으로 움직입니다",
+  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "각 오브젝트는 부모 디포머의 프레임(부모가 없으면 캔버스 중심)을 축으로 반전합니다. 체크한 파라미터의 키는 반전한 오브젝트와 그 안의 모든 것에서 뒤집혀, 반전한 복사본이 원본과 같은 방향으로 움직입니다."
 }

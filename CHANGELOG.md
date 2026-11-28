@@ -2,6 +2,12 @@
 
 ## Unreleased
 ### Added
+- **Flip dialog.** Modeling > Edit Form > Flip… flips the selection
+  horizontally and/or vertically and offers "Parameters to reflect": the
+  keys of each ticked parameter turn around on the flipped objects and
+  everything inside them, as Cubism's Invert dialog does, so an eye copied
+  and flipped to the other side keeps looking the way its twin does at
+  ParamEyeBallX 1 instead of the opposite way.
 - **Breath in the Godot addons.** `AyatsuriModel` (Godot 4 and Godot 3)
   has a `breath` property, off by default. While on, the standard head,
   body and breath parameters swing on the slow sine waves the editor's
@@ -15,6 +21,16 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **Flip drifted a keyed object sideways.** Flip mirrored every keyform
+  across the box of all of them together, so a warp keyed to slide
+  further one way than the other (an iris with more room on the nose side)
+  moved off to the side with each flip, and a copied eye's iris ended up
+  outside the eye at ParamEyeBallX 1. Flip now mirrors across the parent
+  warp's frame centre, the parent rotation deformer's fulcrum, or the
+  canvas centre under no deformer, the way Cubism's Invert does; a
+  multi-selection no longer shifts across the middle of the pick, each
+  object lands mirrored in its own parent's frame. Flip Warp Only still
+  mirrors the grid across its own middle.
 - **Godot 3: a flat layer over a masked region.** A Multiply-blend mesh
   with masks (a face shadow, a blush) drew unclipped in the Godot 3
   addon, as a coloured layer over everything under it, because the mask

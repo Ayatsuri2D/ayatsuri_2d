@@ -1720,5 +1720,10 @@
   "A blend shape parameter cannot turn a sphere.": "ブレンドシェイプのパラメータでは球面を回転できません。",
   "The keys for {name} must be numbers, like -30, 0, 30.": "{name} のキーは -30, 0, 30 のような数値にしてください。",
   "{name} already has keys on {params}; their keyforms will be overwritten.": "{name} には既に {params} のキーがあります。そのキーフォームは上書きされます。",
-  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "デフォルトのキーが正面になります。結果は通常のワープのキーフォームなので、どのキーも後から編集できます。"
+  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "デフォルトのキーが正面になります。結果は通常のワープのキーフォームなので、どのキーも後から編集できます。",
+  "Flip…": "反転…",
+  "Parameters to reflect": "反転するパラメータ",
+  "The selection is not keyed on any parameter.": "選択中のオブジェクトはどのパラメータにもキーがありません。",
+  "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "選んだパラメータのキーも反転して反転します。反転したコピーが元と同じ向きに動き続けます",
+  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "各オブジェクトは親デフォーマの枠（親がなければキャンバスの中心）を軸に反転します。チェックしたパラメータのキーは、反転したオブジェクトとその中のすべてで入れ替わり、反転したコピーが元と同じ向きに動き続けます。"
 }

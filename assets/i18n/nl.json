@@ -1720,5 +1720,10 @@
   "A blend shape parameter cannot turn a sphere.": "Een blendshape-parameter kan geen bol draaien.",
   "The keys for {name} must be numbers, like -30, 0, 30.": "De keys voor {name} moeten getallen zijn, zoals -30, 0, 30.",
   "{name} already has keys on {params}; their keyforms will be overwritten.": "{name} heeft al keys op {params}; hun keyforms worden overschreven.",
-  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "De standaardkey is de voorkant. Het resultaat zijn gewone warp-keyforms, dus elke key kan achteraf worden bewerkt."
+  "The default key is the front. The result is plain warp keyforms, so every key can be edited afterwards.": "De standaardkey is de voorkant. Het resultaat zijn gewone warp-keyforms, dus elke key kan achteraf worden bewerkt.",
+  "Flip…": "Spiegelen…",
+  "Parameters to reflect": "Te spiegelen parameters",
+  "The selection is not keyed on any parameter.": "De selectie heeft op geen enkele parameter sleutels.",
+  "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "Spiegelen waarbij de sleutels van gekozen parameters omkeren, zodat een gespiegelde kopie dezelfde kant op blijft bewegen als het origineel",
+  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "Elk object spiegelt over het kader van zijn bovenliggende deformer (zonder deformer: het midden van het canvas). De sleutels van een aangevinkte parameter keren om op de gespiegelde objecten en alles erin, zodat een gespiegelde kopie dezelfde kant op blijft bewegen als het origineel."
 }
