@@ -1725,5 +1725,8 @@
   "Parameters to reflect": "Parameters om te spieël",
   "The selection is not keyed on any parameter.": "Die seleksie het op geen parameter sleutels nie.",
   "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "Spieël met die sleutels van gekose parameters omgekeer, sodat 'n gespieëlde kopie dieselfde kant toe bly beweeg as die oorspronklike",
-  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "Elke voorwerp spieël oor die raam van sy ouer-vervormer (sonder een: die middel van die doek). Die sleutels van 'n gemerkte parameter keer om op die gespieëlde voorwerpe en alles daarin, sodat 'n gespieëlde kopie dieselfde kant toe bly beweeg as die oorspronklike."
+  "Position": "Posisie",
+  "In place, across its own centre": "Op sy plek, oor sy eie middel",
+  "Within the parent deformer, across its frame": "Binne die ouer-vervormer, oor sy raam",
+  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "Binne die ouer-vervormer is Cubism se Invert: die voorwerp beland op die gespieëlde plek in sy ouer-vervormer se raam (sonder een: oor die middel van die doek), sodat 'n gekopieerde oog na die ander kant oorgaan. Die sleutels van 'n gemerkte parameter keer om op die gespieëlde voorwerpe en alles daarin, sodat 'n gespieëlde kopie dieselfde kant toe bly beweeg as die oorspronklike."
 }

@@ -1725,5 +1725,8 @@
   "Parameters to reflect": "반전할 파라미터",
   "The selection is not keyed on any parameter.": "선택한 오브젝트는 어떤 파라미터에도 키가 없습니다.",
   "Flip with the keys of chosen parameters turned around, so a flipped copy keeps moving the way its twin does": "선택한 파라미터의 키도 뒤집어 반전합니다. 반전한 복사본이 원본과 같은 방향으로 움직입니다",
-  "Each object mirrors across its parent deformer's frame (the canvas centre under none). A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "각 오브젝트는 부모 디포머의 프레임(부모가 없으면 캔버스 중심)을 축으로 반전합니다. 체크한 파라미터의 키는 반전한 오브젝트와 그 안의 모든 것에서 뒤집혀, 반전한 복사본이 원본과 같은 방향으로 움직입니다."
+  "Position": "위치",
+  "In place, across its own centre": "제자리에서, 자신의 중심을 축으로",
+  "Within the parent deformer, across its frame": "부모 디포머 안에서, 그 프레임을 축으로",
+  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "‘부모 디포머 안에서’는 Cubism의 반전과 같습니다. 오브젝트는 부모 디포머의 프레임(부모가 없으면 캔버스 중심)을 축으로 거울 위치로 옮겨져, 복사한 눈이 반대쪽으로 건너갑니다. 체크한 파라미터의 키는 반전한 오브젝트와 그 안의 모든 것에서 뒤집혀, 반전한 복사본이 원본과 같은 방향으로 움직입니다."
 }
