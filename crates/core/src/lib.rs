@@ -30,6 +30,7 @@ pub mod original;
 pub mod overlap;
 pub mod palette;
 pub mod physics;
+pub mod rotate3d;
 pub mod shapes;
 pub mod skin;
 pub mod sphere;

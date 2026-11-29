@@ -19,6 +19,7 @@ mod deformer_dialog;
 mod original;
 mod param_menu;
 mod physics_page;
+mod rotate3d_dialog;
 mod skin_dialog;
 mod sphere_dialog;
 mod stroke_tool;
@@ -539,6 +540,8 @@ pub struct EditorUi {
     skin_dlg: Option<skin_dialog::SkinDialog>,
     /// Modeling > Deformer > Sphere Warp, while open.
     sphere_dlg: Option<sphere_dialog::SphereDialog>,
+    /// Modeling > Parameter > 3D Rotation Expression, while open.
+    rotate3d_dlg: Option<rotate3d_dialog::Rotate3dDialog>,
     show_physics: bool,
     phys_sel: usize,
     phys_tab: usize,
@@ -1818,6 +1821,7 @@ impl Default for EditorUi {
             atlas_win: None,
             skin_dlg: None,
             sphere_dlg: None,
+            rotate3d_dlg: None,
             show_physics: false,
             phys_sel: 0,
             phys_tab: 0,
@@ -2420,7 +2424,7 @@ impl EditorUi {
     /// frame. One comparison a frame and a line only on a change, so the
     /// log says what the user did without a line per frame.
     fn log_state_changes(&mut self) {
-        let states: [(&str, bool); 34] = [
+        let states: [(&str, bool); 35] = [
             ("Settings", self.show_settings),
             ("API window", self.show_api_window),
             ("Model Statistics", self.show_stats),
@@ -2429,6 +2433,7 @@ impl EditorUi {
             ("Texture Atlas", self.atlas_win.is_some()),
             ("Skinning", self.skin_dlg.is_some()),
             ("Sphere Warp", self.sphere_dlg.is_some()),
+            ("3D Rotation Expression", self.rotate3d_dlg.is_some()),
             ("Physics Settings", self.show_physics),
             ("New Animation", self.new_anim.is_some()),
             ("Animation Details", self.anim_details.is_some()),
@@ -3825,6 +3830,20 @@ impl EditorUi {
                             ui.close();
                             self.open_random_pose();
                         }
+                        if ui
+                            .add_enabled(
+                                self.session.is_some(),
+                                egui::Button::new(crate::i18n::tr("3D Rotation Expression…"))
+                                    .shortcut_text(self.sc("rotate-3d")),
+                            )
+                            .on_hover_text(crate::i18n::tr(
+                                "Turn the selected meshes or deformers in 3D about a pivot and write the result as keyforms on Angle X and Angle Y",
+                            ))
+                            .clicked()
+                        {
+                            ui.close();
+                            self.open_rotate3d_dialog();
+                        }
                         ui.separator();
                         if ui
                             .add_enabled(
@@ -5023,6 +5042,7 @@ impl EditorUi {
         self.atlas_window(ui);
         self.skin_dialog(ui);
         self.sphere_dialog(ui);
+        self.rotate3d_dialog(ui);
         self.export_overwrite_window(ui);
         self.close_confirm_window(ui);
         self.workspace_windows(ui);
@@ -7773,6 +7793,7 @@ impl EditorUi {
             "glue-unbind" if have => self.run_mesh_action(MeshAction::Unbind),
             "reset-params" => self.reset_parameters(),
             "random-pose" => self.open_random_pose(),
+            "rotate-3d" if self.session.is_some() => self.open_rotate3d_dialog(),
             "random-pose-play" => self.random_pose_toggle(),
             "four-corners" if have => self.run_param_cmd(ParamCmd::FourCorners),
             "motion-mirror" if have => {
@@ -12607,6 +12628,24 @@ impl EditorUi {
 
         if self.show_guide_images {
             paint_guide_images(ui, &vp, s, pos2(origin.x, origin.y), scale, true);
+        }
+        // the 3D Rotation Expression pivot: a crosshair the rigger drags
+        if let Some(dlg) = &mut self.rotate3d_dlg {
+            let (px, py) = dlg.pivot;
+            let at = pos2(origin.x + px * scale, origin.y + py * scale);
+            let grab = Rect::from_center_size(at, vec2(20.0, 20.0));
+            let resp = ui.interact(grab, egui::Id::new("rotate3d-pivot"), Sense::drag());
+            if resp.dragged() {
+                let d = resp.drag_delta();
+                dlg.pivot.0 += d.x / scale;
+                dlg.pivot.1 += d.y / scale;
+            }
+            let ink = theme::pal().accent;
+            let w = if resp.hovered() || resp.dragged() { 2.0 } else { 1.5 };
+            vp.circle_stroke(at, 7.0, Stroke::new(w, ink));
+            vp.line_segment([at - vec2(13.0, 0.0), at + vec2(13.0, 0.0)], Stroke::new(1.0, ink));
+            vp.line_segment([at - vec2(0.0, 13.0), at + vec2(0.0, 13.0)], Stroke::new(1.0, ink));
+            resp.on_hover_text(crate::i18n::tr("3D rotation pivot: drag to move"));
         }
         if solo_badge(ui, view, s, &mut self.prefs) {
             self.prefs.save();
@@ -18100,6 +18139,7 @@ pub(crate) const KEY_ACTIONS: &[(&str, &str, &str, egui::Modifiers, egui::Key)] 
         ("Modeling", "reset-params", "Reset parameters to default", C, K::Num1),
         ("Modeling", "four-corners", "Generate four corner forms", C, K::Num4),
         ("Modeling", "random-pose", "Random Pose…", N, K::F35),
+        ("Modeling", "rotate-3d", "3D Rotation Expression…", N, K::F35),
         ("Modeling", "random-pose-play", "Start or stop Random Pose", N, K::F35),
         ("Modeling", "motion-mirror", "Motion Mirroring on the selected parameter", N, K::F35),
         ("Modeling", "lock-selected", "Lock/unlock selected", C, K::Num2),
