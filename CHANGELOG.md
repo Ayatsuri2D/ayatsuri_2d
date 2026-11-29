@@ -2,6 +2,18 @@
 
 ## Unreleased
 ### Added
+- **3D Rotation Expression.** Modeling > Parameter > 3D Rotation
+  Expression… (Cubism 5.1's tool of the same name) registers the selected
+  meshes, warps and rotation deformers, maps an X and/or a Y parameter,
+  and writes their keyforms as the objects turned in 3D about a pivot and
+  seen through a camera: a centre of rotation dragged on the canvas as a
+  crosshair, an offset in Z so a nose swings further than the face, a dome
+  that turns a flat plate like a ball, a perspective strength (0 is
+  parallel) and the angle at the ends of each parameter. The default key
+  stays the front, objects under deformers are written in their parent's
+  frame, and the result is plain keyforms for hand editing, so it exports
+  to every moc3 and is a starting base for head angles rather than
+  keying each one from nothing.
 - **Copy, cut and paste keys on the Timeline.** With the Timeline focused,
   Ctrl+C keeps the selected keys, Ctrl+X cuts them and Ctrl+V puts them
   back on their own rows with the earliest at the playhead and the rest
