@@ -1728,5 +1728,9 @@
   "Position": "Posisie",
   "In place, across its own centre": "Op sy plek, oor sy eie middel",
   "Within the parent deformer, across its frame": "Binne die ouer-vervormer, oor sy raam",
-  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "Binne die ouer-vervormer is Cubism se Invert: die voorwerp beland op die gespieëlde plek in sy ouer-vervormer se raam (sonder een: oor die middel van die doek), sodat 'n gekopieerde oog na die ander kant oorgaan. Die sleutels van 'n gemerkte parameter keer om op die gespieëlde voorwerpe en alles daarin, sodat 'n gespieëlde kopie dieselfde kant toe bly beweeg as die oorspronklike."
+  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "Binne die ouer-vervormer is Cubism se Invert: die voorwerp beland op die gespieëlde plek in sy ouer-vervormer se raam (sonder een: oor die middel van die doek), sodat 'n gekopieerde oog na die ander kant oorgaan. Die sleutels van 'n gemerkte parameter keer om op die gespieëlde voorwerpe en alles daarin, sodat 'n gespieëlde kopie dieselfde kant toe bly beweeg as die oorspronklike.",
+  "Copy keys": "Kopieer sleutels",
+  "Cut keys": "Knip sleutels",
+  "Paste keys at the playhead": "Plak sleutels by die speelkop",
+  "The copied keys go back on their own rows, the earliest at the playhead": "Die gekopieerde sleutels gaan terug op hul eie rye, die vroegste by die speelkop"
 }
