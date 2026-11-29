@@ -1728,5 +1728,9 @@
   "Position": "位置",
   "In place, across its own centre": "その場で、自身の中心を軸に",
   "Within the parent deformer, across its frame": "親デフォーマの中で、その枠を軸に",
-  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "「親デフォーマの中で」は Cubism の反転と同じです。オブジェクトは親デフォーマの枠（親がなければキャンバスの中心）を軸に鏡写しの位置へ移り、コピーした目が反対側へ渡ります。チェックしたパラメータのキーは、反転したオブジェクトとその中のすべてで入れ替わり、反転したコピーが元と同じ向きに動き続けます。"
+  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "「親デフォーマの中で」は Cubism の反転と同じです。オブジェクトは親デフォーマの枠（親がなければキャンバスの中心）を軸に鏡写しの位置へ移り、コピーした目が反対側へ渡ります。チェックしたパラメータのキーは、反転したオブジェクトとその中のすべてで入れ替わり、反転したコピーが元と同じ向きに動き続けます。",
+  "Copy keys": "キーをコピー",
+  "Cut keys": "キーを切り取り",
+  "Paste keys at the playhead": "再生ヘッドにキーを貼り付け",
+  "The copied keys go back on their own rows, the earliest at the playhead": "コピーしたキーを元の行に戻します。最初のキーが再生ヘッドの位置になります"
 }

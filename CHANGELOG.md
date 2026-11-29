@@ -2,6 +2,15 @@
 
 ## Unreleased
 ### Added
+- **Copy, cut and paste keys on the Timeline.** With the Timeline focused,
+  Ctrl+C keeps the selected keys, Ctrl+X cuts them and Ctrl+V puts them
+  back on their own rows with the earliest at the playhead and the rest
+  as far after it as they were, interpolation included, so a pulse or a
+  breath keyed once repeats with a seek and a paste. A pasted key
+  replaces a key on its frame, a row the scene lacks is added for it, and
+  the scene grows to reach keys pasted past its end. The key and row
+  right-click menus have the same, and pasting through a composition
+  layer follows the layer's speed.
 - **Flip dialog.** Modeling > Edit Form > Flip… flips the selection
   horizontally and/or vertically, in place or within the parent deformer
   (Cubism's Invert: the object lands at the mirrored place in its parent's

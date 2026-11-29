@@ -1728,5 +1728,9 @@
   "Position": "位置",
   "In place, across its own centre": "原地，以自身中心为轴",
   "Within the parent deformer, across its frame": "在父变形器内，以其框架为轴",
-  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "“在父变形器内”即 Cubism 的反转：对象落到父变形器框架（无父级时为画布中心）的镜像位置，复制的眼睛会跨到另一侧。勾选的参数的键会在翻转的对象及其内部所有对象上反转，让翻转后的副本与原件朝同一方向运动。"
+  "Within the parent is Cubism's Invert: the object lands at the mirrored place in its parent deformer's frame (across the canvas centre under none), so a copied eye crosses to the other side. A ticked parameter's keys turn around on the flipped objects and everything inside them, so a flipped copy keeps moving the way its twin does.": "“在父变形器内”即 Cubism 的反转：对象落到父变形器框架（无父级时为画布中心）的镜像位置，复制的眼睛会跨到另一侧。勾选的参数的键会在翻转的对象及其内部所有对象上反转，让翻转后的副本与原件朝同一方向运动。",
+  "Copy keys": "复制关键帧",
+  "Cut keys": "剪切关键帧",
+  "Paste keys at the playhead": "在播放头处粘贴关键帧",
+  "The copied keys go back on their own rows, the earliest at the playhead": "复制的关键帧回到各自的行，最早的一个落在播放头处"
 }

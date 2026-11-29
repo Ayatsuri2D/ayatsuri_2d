@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ayatsuri_format::{Animation, Composition, CurveTarget, Interp, Key, Layer, LayerSource};
+use ayatsuri_format::{
+    Animation, Composition, Curve, CurveTarget, Interp, Key, Layer, LayerSource,
+};
 use egui::{
     Align, Align2, Color32, CursorIcon, FontId, Id, Layout, Modifiers, Painter, Pos2, Rect, Sense,
     Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
@@ -150,6 +152,26 @@ fn tgt(t: CurveTarget) -> u8 {
     }
 }
 
+/// `tgt` back to the curve target.
+fn target_of(t: u8) -> CurveTarget {
+    match t {
+        0 => CurveTarget::Parameter,
+        1 => CurveTarget::PartOpacity,
+        _ => CurveTarget::Model,
+    }
+}
+
+/// A key copied with Ctrl+C: the curve it came from and its time from the
+/// earliest key copied with it, so a paste lands the group at the playhead
+/// in the same shape (Cubism pastes into the same parameters this way).
+#[derive(Clone, Debug)]
+struct ClipKey {
+    target: u8,
+    id: String,
+    dt: f32,
+    key: Key,
+}
+
 /// A drag of the selected keys: where it started and how many frames it
 /// has moved them so far, polled from the pointer each frame because the
 /// key widgets change ids as they move.
@@ -258,6 +280,8 @@ pub struct Timeline {
     /// The value range held still while something in the graph is dragged.
     graph_range: Option<(f32, f32)>,
     grab: Option<GraphGrab>,
+    /// The keys last copied or cut, for Ctrl+V.
+    clip: Vec<ClipKey>,
 }
 
 /// A drag of the selected keys in the graph: frames and value moved so far.
@@ -324,6 +348,7 @@ impl Default for Timeline {
             graph: false,
             graph_range: None,
             grab: None,
+            clip: Vec::new(),
         }
     }
 }
@@ -520,6 +545,14 @@ enum Edit {
     /// Give the selected keys an interpolation.
     SetInterp(Interp),
     Delete,
+    /// Keep the selected keys for a paste.
+    Copy,
+    /// Keep the selected keys for a paste and delete them.
+    Cut,
+    /// Put the copied keys back on their own curves with the earliest at
+    /// the playhead, the rest as far after it as they were, times scaled
+    /// by this (a layer's speed when pasting through a composition).
+    Paste(f32),
     /// Move the selected keys' values.
     Offset(f32),
     /// Place a bezier handle: the key's out handle (true) or the handle
@@ -557,6 +590,9 @@ fn describe(e: &Edit) -> Option<String> {
         Edit::AddKey(_, id) => format!("keyed {id}"),
         Edit::SetInterp(interp) => format!("selected keys set to {interp:?}"),
         Edit::Delete => "deleted the selected keys".into(),
+        Edit::Copy => "copied the selected keys".into(),
+        Edit::Cut => "cut the selected keys".into(),
+        Edit::Paste(_) => "pasted keys at the playhead".into(),
         Edit::InsertFrames(n) => format!("inserted {n} frame(s)"),
         Edit::RemoveFrames(n) => format!("removed {n} frame(s)"),
         Edit::LayerAdd(source) => format!("added a layer of {source:?}"),
@@ -2768,6 +2804,16 @@ impl Timeline {
                                 edits.push(Edit::Delete);
                                 ui.close();
                             }
+                            if ui
+                                .add_enabled(
+                                    !self.clip.is_empty(),
+                                    egui::Button::new(tr("Paste keys at the playhead")),
+                                )
+                                .clicked()
+                            {
+                                edits.push(Edit::Paste(1.0));
+                                ui.close();
+                            }
                             if let RowKind::Param(pi) = row.kind
                                 && let Some(pr) = s.puppet.model().parameters.get(pi)
                             {
@@ -3409,6 +3455,24 @@ impl Timeline {
                 self.selected.clear();
                 self.sel_layer = None;
             }
+            // Ctrl+C, Ctrl+X and Ctrl+V on keys; the editor leaves the
+            // clipboard to the palette while it is focused
+            let (copy, cut, paste) = ui.input_mut(|i| {
+                let copy = i.consume_key(Modifiers::COMMAND, egui::Key::C)
+                    || i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+                let cut = i.consume_key(Modifiers::COMMAND, egui::Key::X)
+                    || i.events.iter().any(|e| matches!(e, egui::Event::Cut));
+                let paste = i.consume_key(Modifiers::COMMAND, egui::Key::V)
+                    || i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
+                (copy, cut, paste)
+            });
+            if copy && !self.selected.is_empty() {
+                edits.push(Edit::Copy);
+            } else if cut && !self.selected.is_empty() {
+                edits.push(Edit::Cut);
+            } else if paste && !self.clip.is_empty() {
+                edits.push(Edit::Paste(1.0));
+            }
         }
 
         // ---- actions from the shortcut table (Settings > Shortcuts) ----
@@ -3664,6 +3728,7 @@ impl Timeline {
         let speed = l.speed.max(1e-3);
         let e = match e {
             Edit::Move(n) => Edit::Move((n as f32 / fps.max(1.0) * speed * sfps).round() as i64),
+            Edit::Paste(k) => Edit::Paste(k * speed),
             Edit::SetHandle(k, out, (dt, dv)) => Edit::SetHandle(k, out, (dt * speed, dv)),
             other => other,
         };
@@ -3707,6 +3772,9 @@ impl Timeline {
             Edit::Move(_)
             | Edit::SetInterp(_)
             | Edit::Delete
+            | Edit::Copy
+            | Edit::Cut
+            | Edit::Paste(_)
             | Edit::Offset(_)
             | Edit::SetHandle(..)
             | Edit::ToggleKey(..)
@@ -3970,6 +4038,7 @@ impl Timeline {
             self.selected.clear();
             self.selected.insert(kref.clone());
         }
+        let has_clip = !self.clip.is_empty();
         let selected = &mut self.selected;
         resp.context_menu(|ui| {
             for (label, interp) in INTERPS {
@@ -3991,8 +4060,52 @@ impl Timeline {
                 edits.push(Edit::Delete);
                 ui.close();
             }
+            ui.separator();
+            if ui.button(tr("Copy keys")).clicked() {
+                edits.push(Edit::Copy);
+                ui.close();
+            }
+            if ui.button(tr("Cut keys")).clicked() {
+                edits.push(Edit::Cut);
+                ui.close();
+            }
+            if ui
+                .add_enabled(has_clip, egui::Button::new(tr("Paste keys at the playhead")))
+                .on_hover_text(tr(
+                    "The copied keys go back on their own rows, the earliest at the playhead",
+                ))
+                .clicked()
+            {
+                edits.push(Edit::Paste(1.0));
+                ui.close();
+            }
         });
         resp.double_clicked()
+    }
+
+    /// Keep the selected keys for Ctrl+V, each with its time from the
+    /// earliest of them. False, and the clipboard untouched, when none are
+    /// selected.
+    fn copy_keys(&mut self, a: &Animation, fps: f32) -> bool {
+        let mut clip: Vec<ClipKey> = Vec::new();
+        for c in &a.curves {
+            let t = tgt(c.target);
+            for k in &c.keys {
+                let frame = (k.time * fps).round() as i64;
+                if self.selected.contains(&KeyRef { target: t, id: c.id.clone(), frame }) {
+                    clip.push(ClipKey { target: t, id: c.id.clone(), dt: k.time, key: *k });
+                }
+            }
+        }
+        if clip.is_empty() {
+            return false;
+        }
+        let t0 = clip.iter().map(|k| k.dt).fold(f32::MAX, f32::min);
+        for k in &mut clip {
+            k.dt -= t0;
+        }
+        self.clip = clip;
+        true
     }
 
     fn apply(&mut self, s: &mut Session, ai: usize, e: Edit, tp: &mut Transport, fps: f32) {
@@ -4097,6 +4210,71 @@ impl Timeline {
                     *tp.time = to;
                     *tp.playing = false;
                 }
+            }
+            Edit::Copy => {
+                if let Some(a) = s.animations.get(ai) {
+                    self.copy_keys(a, fps);
+                }
+            }
+            Edit::Cut => {
+                let Some(a) = s.animations.get(ai) else { return };
+                if self.copy_keys(a, fps) {
+                    self.apply(s, ai, Edit::Delete, tp, fps);
+                }
+            }
+            Edit::Paste(speed) => {
+                if self.clip.is_empty() || !speed.is_finite() || speed <= 0.0 {
+                    return;
+                }
+                let model = s.puppet.model();
+                // a key only goes where its curve could drive something
+                let known = |t: u8, id: &str| match t {
+                    0 => model.parameters.iter().any(|p| p.id == id),
+                    1 => model.parts.iter().any(|p| p.id == id),
+                    _ => true,
+                };
+                let Some(a) = s.animations.get_mut(ai) else { return };
+                let at = (*tp.time * fps).round() / fps;
+                let frame_of = |t: f32| (t * fps).round() as i64;
+                self.remember(ai, a, None);
+                let mut pasted = BTreeSet::new();
+                let mut end = a.duration;
+                for ck in &self.clip {
+                    if !known(ck.target, &ck.id) {
+                        continue;
+                    }
+                    let frame = frame_of(at + ck.dt * speed).max(0);
+                    let time = frame as f32 / fps;
+                    let ci = match a
+                        .curves
+                        .iter()
+                        .position(|c| tgt(c.target) == ck.target && c.id == ck.id)
+                    {
+                        Some(i) => i,
+                        None => {
+                            a.curves.push(Curve {
+                                target: target_of(ck.target),
+                                id: ck.id.clone(),
+                                keys: Vec::new(),
+                                fade_in: None,
+                                fade_out: None,
+                            });
+                            a.curves.len().saturating_sub(1)
+                        }
+                    };
+                    let Some(c) = a.curves.get_mut(ci) else { continue };
+                    // a pasted key takes the place of any key on its frame
+                    c.keys.retain(|k| frame_of(k.time) != frame);
+                    c.keys.push(Key { time, ..ck.key });
+                    c.keys.sort_by(|x, y| x.time.total_cmp(&y.time));
+                    end = end.max(time);
+                    pasted.insert(KeyRef { target: ck.target, id: ck.id.clone(), frame });
+                }
+                // the scene grows to hold what was pasted past its end
+                a.duration = end;
+                self.selected = pasted;
+                s.modified = true;
+                *tp.applied = f32::NAN;
             }
             Edit::Move(delta) => {
                 let Some(a) = s.animations.get_mut(ai) else { return };
@@ -4379,6 +4557,139 @@ mod tests {
         tl.remember(0, &a, None);
         tl.remember(0, &a, None);
         assert_eq!(tl.undo.len(), 4);
+    }
+
+    fn session_with(params: &[&str]) -> Session {
+        let mut s = Session::create(
+            &egui::Context::default(),
+            "t".into(),
+            String::new(),
+            ayatsuri_format::model::Model::new(),
+        )
+        .unwrap();
+        for id in params {
+            s.edit(|m| {
+                m.parameters.push(ayatsuri_format::model::Parameter {
+                    id: (*id).into(),
+                    min: 0.0,
+                    max: 1.0,
+                    default: 0.0,
+                    repeat: false,
+                    decimals: 3,
+                    blend_shape: false,
+                });
+                true
+            });
+        }
+        s
+    }
+
+    fn curve(id: &str, keys: &[(f32, f32, Interp)]) -> Curve {
+        Curve {
+            target: CurveTarget::Parameter,
+            id: id.into(),
+            keys: keys.iter().map(|&(time, value, interp)| Key { time, value, interp }).collect(),
+            fade_in: None,
+            fade_out: None,
+        }
+    }
+
+    fn frames(c: &Curve) -> Vec<(i64, f32)> {
+        c.keys.iter().map(|k| ((k.time * 30.0).round() as i64, k.value)).collect()
+    }
+
+    #[test]
+    fn copied_keys_paste_at_the_playhead_in_shape_and_grow_the_scene() {
+        let mut s = session_with(&["A", "B"]);
+        let mut a =
+            Animation { name: "a".into(), fps: 30.0, duration: 1.0, ..Animation::default() };
+        a.curves.push(curve("A", &[(0.0, 0.0, Interp::Auto), (0.5, 1.0, Interp::Linear)]));
+        a.curves.push(curve("B", &[(0.5, 0.25, Interp::Auto), (0.9, 0.75, Interp::Auto)]));
+        s.animations.push(a);
+        // both keys of A and the later key of B: the group starts at frame 0
+        let mut tl = Timeline {
+            selected: [("A", 0), ("A", 15), ("B", 27)]
+                .into_iter()
+                .map(|(id, frame)| KeyRef { target: 0, id: id.into(), frame })
+                .collect(),
+            ..Default::default()
+        };
+        let (mut time, mut playing, mut autokey, mut applied, mut sel) =
+            (0.0f32, false, false, 0.0f32, None);
+        let mut tp = Transport {
+            time: &mut time,
+            playing: &mut playing,
+            autokey: &mut autokey,
+            applied: &mut applied,
+            sel_param: &mut sel,
+        };
+        tl.apply(&mut s, 0, Edit::Copy, &mut tp, 30.0);
+        assert_eq!(tl.clip.len(), 3);
+        *tp.time = 1.0;
+        tl.apply(&mut s, 0, Edit::Paste(1.0), &mut tp, 30.0);
+        let a = &s.animations[0];
+        assert_eq!(frames(&a.curves[0]), vec![(0, 0.0), (15, 1.0), (30, 0.0), (45, 1.0)]);
+        assert_eq!(frames(&a.curves[1]), vec![(15, 0.25), (27, 0.75), (57, 0.75)]);
+        // the interpolation travels with the key, and the scene reaches it
+        assert_eq!(a.curves[0].keys[3].interp, Interp::Linear);
+        assert!((a.duration - 1.9).abs() < 1e-5);
+        assert_eq!(tl.selected.len(), 3);
+        assert!(tl.selected.iter().all(|k| k.frame >= 30));
+        // one undo step
+        assert_eq!(tl.undo.len(), 1);
+    }
+
+    #[test]
+    fn a_paste_replaces_keys_on_its_frames_and_makes_the_rows_it_needs() {
+        let mut s = session_with(&["A", "B"]);
+        let mut a =
+            Animation { name: "a".into(), fps: 30.0, duration: 2.0, ..Animation::default() };
+        a.curves.push(curve("A", &[(0.0, 0.0, Interp::Auto), (1.0, 0.5, Interp::Auto)]));
+        a.curves.push(curve("Gone", &[(0.0, 1.0, Interp::Auto)]));
+        s.animations.push(a);
+        let mut tl = Timeline {
+            clip: vec![
+                ClipKey {
+                    target: 0,
+                    id: "A".into(),
+                    dt: 0.0,
+                    key: Key { time: 0.0, value: 9.0, interp: Interp::Stepped },
+                },
+                ClipKey {
+                    target: 0,
+                    id: "B".into(),
+                    dt: 0.5,
+                    key: Key { time: 0.5, value: 2.0, interp: Interp::Auto },
+                },
+                ClipKey {
+                    target: 0,
+                    id: "Gone".into(),
+                    dt: 0.0,
+                    key: Key { time: 0.0, value: 3.0, interp: Interp::Auto },
+                },
+            ],
+            ..Default::default()
+        };
+        let (mut time, mut playing, mut autokey, mut applied, mut sel) =
+            (1.0f32, false, false, 0.0f32, None);
+        let mut tp = Transport {
+            time: &mut time,
+            playing: &mut playing,
+            autokey: &mut autokey,
+            applied: &mut applied,
+            sel_param: &mut sel,
+        };
+        tl.apply(&mut s, 0, Edit::Paste(1.0), &mut tp, 30.0);
+        let a = &s.animations[0];
+        // A's key on frame 30 is replaced, B gains a row, Gone is not a
+        // parameter of the model so its key is dropped
+        assert_eq!(frames(&a.curves[0]), vec![(0, 0.0), (30, 9.0)]);
+        assert_eq!(a.curves[0].keys[1].interp, Interp::Stepped);
+        assert_eq!(a.curves.len(), 3);
+        assert_eq!(a.curves[2].id, "B");
+        assert_eq!(frames(&a.curves[2]), vec![(45, 2.0)]);
+        assert_eq!(frames(&a.curves[1]), vec![(0, 1.0)]);
+        assert!((a.duration - 2.0).abs() < 1e-5);
     }
 
     #[test]
