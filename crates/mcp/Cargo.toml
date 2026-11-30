@@ -1,0 +1,19 @@
+[package]
+name = "ayatsuri2d-mcp"
+description = "MCP server for Ayatsuri2D: lets AI agents read and edit the open model through the Ayatsuri API"
+version.workspace = true
+authors.workspace = true
+repository.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ayatsuri2d-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = { workspace = true }
+tungstenite = "0.30"

@@ -62,7 +62,7 @@ fn uid_of(name: &str, path: &str, params: usize) -> u64 {
 impl EditorUi {
     /// Once per frame, before physics: server lifecycle, snapshot,
     /// overrides, events, client bookkeeping.
-    pub(crate) fn api_frame(&mut self) {
+    pub(crate) fn api_frame(&mut self, ctx: &egui::Context) {
         let want = self.prefs.api_enabled;
         let port = wanted_port(self.prefs.api_port);
         let running_ok = self
@@ -90,6 +90,19 @@ impl EditorUi {
         }
         let Some(server) = &self.api.server else { return };
         let shared = server.shared.clone();
+
+        // tool calls from the MCP bridge, one frame's worth, each answered
+        // on the channel its connection waits on
+        loop {
+            let call = lock(&shared.tools).pop_front();
+            let Some(call) = call else { break };
+            log::info!("api tool: {}", call.name);
+            let result = self.run_tool(ctx, &call.name, &call.args);
+            if let Err(e) = &result {
+                log::warn!("api tool {} failed: {e}", call.name);
+            }
+            let _ = call.reply.send(result);
+        }
 
         // save clients a connection registered
         if shared.clients_changed.swap(false, std::sync::atomic::Ordering::Relaxed) {
