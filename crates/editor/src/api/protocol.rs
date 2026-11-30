@@ -137,6 +137,79 @@ fn new_token() -> String {
     out
 }
 
+/// Whether a frame asks for the Ayatsuri tool methods (`Ayatsuri.*`),
+/// which `handle_tool` answers outside the snapshot locks.
+pub(crate) fn is_tool_request(text: &str) -> bool {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|v| v.get("Method").and_then(Value::as_str).map(|m| m.starts_with("Ayatsuri.")))
+        .unwrap_or(false)
+}
+
+/// How long a tool call may take on the editor thread (an export of a big
+/// model is the slow one).
+const TOOL_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The Ayatsuri tool methods, beyond Cubism's API: `Ayatsuri.ListTools`
+/// gives the catalogue, `Ayatsuri.CallTool` {Name, Arguments} runs one on
+/// the editor thread and answers {Result} or an Error with a Message.
+/// Only an allowed client may call; the editor never sees the rest.
+pub(crate) fn handle_tool(
+    text: &str,
+    conn: &Conn,
+    shared: &super::server::Shared,
+) -> Option<String> {
+    let Ok(req) = serde_json::from_str::<Value>(text) else {
+        return Some(error("", None, "InvalidJson"));
+    };
+    let method = req.get("Method").and_then(Value::as_str).unwrap_or("").to_string();
+    let rid = req.get("RequestId");
+    if req.get("Type").and_then(Value::as_str) != Some("Request") {
+        return Some(error(&method, rid, "InvalidType"));
+    }
+    let allowed = conn.token.as_ref().is_some_and(|t| {
+        shared.clients.lock().map(|c| c.iter().any(|c| &c.token == t && c.allowed)).unwrap_or(false)
+    });
+    if !allowed {
+        return Some(error(&method, rid, "NotAllowed"));
+    }
+    let empty = Map::new();
+    let data = req.get("Data").and_then(Value::as_object).unwrap_or(&empty);
+    match method.as_str() {
+        "Ayatsuri.ListTools" => Some(envelope(
+            "Response",
+            &method,
+            rid,
+            json!({ "Tools": crate::panels::mcp_tools::catalogue() }),
+        )),
+        "Ayatsuri.CallTool" => {
+            let Some(name) = data.get("Name").and_then(Value::as_str).filter(|n| !n.is_empty())
+            else {
+                return Some(error(&method, rid, "InvalidData"));
+            };
+            let args = data.get("Arguments").cloned().unwrap_or(Value::Object(Map::new()));
+            let (tx, rx) = std::sync::mpsc::channel();
+            if let Ok(mut q) = shared.tools.lock() {
+                q.push_back(super::server::ToolCall { name: name.to_string(), args, reply: tx });
+            }
+            let outcome = match rx.recv_timeout(TOOL_WAIT) {
+                Ok(r) => r,
+                Err(_) => Err("the editor did not answer in time".to_string()),
+            };
+            Some(match outcome {
+                Ok(result) => envelope("Response", &method, rid, json!({ "Result": result })),
+                Err(message) => envelope(
+                    "Error",
+                    &method,
+                    rid,
+                    json!({ "ErrorType": "ToolFailed", "Message": message }),
+                ),
+            })
+        }
+        _ => Some(error(&method, rid, "UnknownMethod")),
+    }
+}
+
 /// Answer one text frame. Returns the reply, or None for nothing to say.
 pub(crate) fn handle(text: &str, conn: &mut Conn, w: &mut World) -> Option<String> {
     let Ok(req) = serde_json::from_str::<Value>(text) else {

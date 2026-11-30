@@ -33,6 +33,14 @@ pub(crate) struct Traffic {
 
 /// More connections than any real setup needs; past this, new ones close.
 const MAX_CONNS: usize = 16;
+
+/// A tool call from an allowed client (the MCP bridge), run by the editor
+/// on its next frame; the connection thread waits on `reply`.
+pub(crate) struct ToolCall {
+    pub(crate) name: String,
+    pub(crate) args: serde_json::Value,
+    pub(crate) reply: Sender<Result<serde_json::Value, String>>,
+}
 /// A frame larger than this is not a real request.
 const MAX_MESSAGE: usize = 4 << 20;
 
@@ -60,6 +68,8 @@ pub(crate) struct Shared {
     pub(crate) live: Mutex<Vec<LiveConn>>,
     /// Connections the user asked to drop.
     pub(crate) kick: Mutex<Vec<u64>>,
+    /// Tool calls waiting for the editor thread (see `ToolCall`).
+    pub(crate) tools: Mutex<VecDeque<ToolCall>>,
     /// The last messages both ways, for the API window.
     pub(crate) traffic: Mutex<VecDeque<Traffic>>,
     pub(crate) count_in: AtomicU64,
@@ -227,7 +237,11 @@ fn serve(stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
         match ws.read() {
             Ok(tungstenite::Message::Text(text)) => {
                 record(&shared, &peer.to_string(), true, text.as_str());
-                let reply = {
+                // tool calls wait on the editor, so they run without the
+                // snapshot locks held
+                let reply = if protocol::is_tool_request(text.as_str()) {
+                    protocol::handle_tool(text.as_str(), &conn, &shared)
+                } else {
                     let snap = lock(&shared.snap);
                     let mut clients = lock(&shared.clients);
                     let mut overrides = lock(&shared.overrides);
@@ -312,6 +326,82 @@ mod tests {
         assert!(log.iter().any(|t| t.incoming && t.method == "RegisterPlugin"));
         assert!(log.iter().any(|t| !t.incoming && t.kind == "Response"));
         drop(log);
+        server.stop();
+    }
+
+    /// A tool call goes through the queue to whoever drains it (the editor
+    /// thread) and its answer comes back on the socket; before Allow it is
+    /// refused without touching the queue.
+    #[test]
+    fn tool_calls_queue_for_the_editor_and_answer_on_the_socket() {
+        let server = Server::start(0, false, Vec::new()).unwrap();
+        let shared = server.shared.clone();
+        let url = format!("ws://{}", server.addr);
+        let (mut ws, _) = tungstenite::connect(url).unwrap();
+        let mut ask = |m: &str, data: serde_json::Value| -> serde_json::Value {
+            let msg = serde_json::json!({
+                "Version": "1.0.0", "RequestId": "7", "Type": "Request", "Method": m, "Data": data
+            })
+            .to_string();
+            ws.send(msg.into()).unwrap();
+            loop {
+                if let Ok(tungstenite::Message::Text(t)) = ws.read() {
+                    return serde_json::from_str(t.as_str()).unwrap();
+                }
+            }
+        };
+        ask("RegisterPlugin", serde_json::json!({ "Name": "mcp" }));
+        let refused = ask("Ayatsuri.ListTools", serde_json::json!({}));
+        assert_eq!(refused["Data"]["ErrorType"], "NotAllowed");
+        assert!(lock(&shared.tools).is_empty());
+        lock(&shared.clients)[0].allowed = true;
+        let list = ask("Ayatsuri.ListTools", serde_json::json!({}));
+        assert!(
+            list["Data"]["Tools"].as_array().unwrap().iter().any(|t| t["name"] == "screenshot")
+        );
+        // a stand-in for the editor thread: answer the next call
+        let editor = std::thread::spawn({
+            let shared = shared.clone();
+            move || {
+                for _ in 0..200 {
+                    let call = lock(&shared.tools).pop_front();
+                    if let Some(c) = call {
+                        let _ = c.reply.send(if c.name == "boom" {
+                            Err("no".into())
+                        } else {
+                            Ok(serde_json::json!({ "echo": c.args }))
+                        });
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                panic!("no call arrived");
+            }
+        });
+        let r = ask(
+            "Ayatsuri.CallTool",
+            serde_json::json!({ "Name": "get_model", "Arguments": { "k": 1 } }),
+        );
+        editor.join().unwrap();
+        assert_eq!(r["Type"], "Response");
+        assert_eq!(r["Data"]["Result"]["echo"]["k"], 1);
+        let editor = std::thread::spawn({
+            let shared = shared.clone();
+            move || {
+                for _ in 0..200 {
+                    let call = lock(&shared.tools).pop_front();
+                    if let Some(c) = call {
+                        let _ = c.reply.send(Err("no".into()));
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        });
+        let e = ask("Ayatsuri.CallTool", serde_json::json!({ "Name": "boom" }));
+        editor.join().unwrap();
+        assert_eq!(e["Type"], "Error");
+        assert_eq!(e["Data"]["Message"], "no");
         server.stop();
     }
 }

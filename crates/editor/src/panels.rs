@@ -16,6 +16,7 @@ mod api_bar;
 mod bone_palette;
 mod bones;
 mod deformer_dialog;
+pub(crate) mod mcp_tools;
 mod original;
 mod param_menu;
 mod physics_page;
@@ -2867,7 +2868,7 @@ impl EditorUi {
         self.export_overlay(ui);
         // apps driving parameters through the API go first, so what they
         // hold is kept off physics below
-        self.api_frame();
+        self.api_frame(&ui.ctx().clone());
         // whatever slider was held last frame is kept off physics this frame,
         // so a physics-driven parameter can be dragged by hand
         if let Some(s) = &mut self.session {

@@ -2,6 +2,18 @@
 
 ## Unreleased
 ### Added
+- **MCP server.** `ayatsuri2d-mcp` is a Model Context Protocol server on
+  stdio (crates/mcp): add it to Claude Code, Claude Desktop, Cursor or any
+  MCP client and an AI agent can read and edit the project open in the
+  editor. It connects through the Ayatsuri API as "Ayatsuri MCP" and asks
+  to be allowed once, like any app. Tools: get_model, list_parameters,
+  list_parts, list_meshes, list_deformers, get_keys, set_parameter_values,
+  reset_parameters, create_parameter, delete_parameter, add_keys,
+  create_deformer, set_parent, rename, undo, redo, open_project,
+  save_project, export_moc3, screenshot (a PNG of the model as it stands)
+  and get_log; resources ayatsuri://model, ayatsuri://screenshot and
+  ayatsuri://log. Every edit is one undo step in the editor. The API gained
+  the `Ayatsuri.ListTools` and `Ayatsuri.CallTool` methods behind it.
 - **3D Rotation Expression.** Modeling > Parameter > 3D Rotation
   Expression… (Cubism 5.1's tool of the same name) registers the selected
   meshes, warps and rotation deformers, maps an X and/or a Y parameter,
