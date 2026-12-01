@@ -49,6 +49,11 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **The Brush Selection tool picked whole meshes, hidden ones included**, as
+  the brush swept over them. A click now picks the mesh under the pointer the
+  way the arrow tool does (Shift adds to the pick), and dragging paints weight
+  onto the picked points only, as in Cubism. Meshes hidden by the eye, locked,
+  or faded out by the pose take no paint.
 - **Linux downloads refused to start on Ubuntu 24.04, Mint 22 and Debian 12**
   with `GLIBC_2.43 not found`: GitHub's `ubuntu-latest` runner moved to Ubuntu
   26.04, so 0.6.3 was built against glibc 2.43. Every Linux file now comes

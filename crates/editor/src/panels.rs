@@ -4482,6 +4482,38 @@ fn mesh_pickable(s: &Session, mi: usize) -> bool {
         && ancestors_shown(s, s.puppet.model().art_meshes.get(mi).and_then(|m| m.parent_part))
 }
 
+/// What the Brush Selection tool paints: the selected warp and the picked
+/// meshes, minus anything the eye hides, a lock holds, or the pose fades
+/// out. Keys as in `brush_w`: `(1, mesh)` or `(2, deformer)`.
+fn brush_targets(
+    s: &Session,
+    selected: Option<Sel>,
+    multi_sel: &[usize],
+    locked: &std::collections::HashSet<usize>,
+) -> Vec<(u8, usize)> {
+    let mut out = Vec::new();
+    if let Some(Sel::Deformer(di)) = selected
+        && s.deformer_shown.get(di).copied().unwrap_or(true)
+        && s.puppet.warp_grid(di).is_some()
+    {
+        out.push((2, di));
+    }
+    let drawn: std::collections::HashSet<usize> =
+        s.puppet.drawables().filter(|d| d.opacity > 0.004).map(|d| d.mesh).collect();
+    let mut meshes = multi_sel.to_vec();
+    if let Some(Sel::Mesh(mi)) = selected
+        && !meshes.contains(&mi)
+    {
+        meshes.push(mi);
+    }
+    for mi in meshes {
+        if !locked.contains(&mi) && mesh_pickable(s, mi) && drawn.contains(&mi) {
+            out.push((1, mi));
+        }
+    }
+    out
+}
+
 fn ancestors_shown(s: &Session, mut parent: Option<u32>) -> bool {
     let mut guard = 0;
     while let Some(p) = parent {
@@ -5604,6 +5636,36 @@ mod key_cmd_tests {
         let solo = ed.session.as_ref().unwrap().solo.clone().unwrap();
         assert!(solo.contains("ArtMesh0"));
         assert_eq!(ed.mesh_edit_solo, Some(None));
+    }
+
+    #[test]
+    fn the_brush_paints_no_hidden_locked_or_faded_mesh() {
+        let mut ed = editor();
+        ed.multi_sel = vec![0];
+        let locked = std::collections::HashSet::new();
+        let s = ed.session.as_mut().unwrap();
+        assert_eq!(brush_targets(s, ed.selected, &ed.multi_sel, &locked), [(1, 0)]);
+        // the Parts palette's eye
+        s.hide(&[0], &[], &[]);
+        assert!(brush_targets(s, ed.selected, &ed.multi_sel, &locked).is_empty());
+        if let Some(v) = s.mesh_shown.get_mut(0) {
+            *v = true;
+        }
+        s.puppet.set_mesh_visible(0, true);
+        s.puppet.update();
+        assert_eq!(brush_targets(s, ed.selected, &ed.multi_sel, &locked), [(1, 0)]);
+        // a lock
+        let locked: std::collections::HashSet<usize> = [0].into_iter().collect();
+        assert!(brush_targets(s, ed.selected, &ed.multi_sel, &locked).is_empty());
+        // faded out by the pose: opacity 0 at every key
+        let locked = std::collections::HashSet::new();
+        assert!(s.edit(|m| {
+            if let Some(mesh) = m.art_meshes.get_mut(0) {
+                mesh.opacities = vec![0.0; 3];
+            }
+            true
+        }));
+        assert!(brush_targets(s, ed.selected, &ed.multi_sel, &locked).is_empty());
     }
 
     #[test]

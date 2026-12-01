@@ -3608,38 +3608,84 @@ impl EditorUi {
 
     /// Brush Selection: paint a soft selection onto the selected meshes' or warp's points.
     fn brush_select_tool(&mut self, ui: &mut Ui, cx: &Scene) {
-        let Scene { view, space, resp, vp, .. } = *cx;
+        let Scene { view, c, origin, scale, space, resp, vp, .. } = *cx;
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
         let Some(s) = &mut self.session else {
             return;
         };
         // Brush Selection: paint a soft selection onto the selected meshes' or
-        // warp's points. Drag adds weight (Alt takes it away), dabs spaced
-        // by distance so the speed of the stroke doesn't matter; B + drag
-        // sizes the brush; Esc clears. The arrow tool then moves every
-        // painted point by its weight.
+        // warp's points. A click picks the object under the pointer, as the
+        // arrow tool does (Shift adds to the pick); dragging paints weight
+        // onto the pick's points and recruits nothing else, as in Cubism.
+        // Alt takes weight away, dabs are spaced by distance so the speed of
+        // the stroke doesn't matter; B + drag sizes the brush; Esc clears.
+        // The arrow tool then moves every painted point by its weight.
         if self.tool == Tool::BrushSelect && !space && self.mesh_edit.is_none() {
             let b_down = size_brush(ui, resp, &mut self.tool_opts.brush_size, 2.0);
             let (ptr, alt, esc) = ui.ctx().input(|i| {
                 (i.pointer.latest_pos(), i.modifiers.alt, i.key_pressed(egui::Key::Escape))
             });
+            if resp.clicked()
+                && !b_down
+                && !alt
+                && let Some(at) = resp.interact_pointer_pos()
+            {
+                let ux = ((at.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit;
+                let uy = ((at.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit;
+                let add = ui.ctx().input(|i| i.modifiers.shift || i.modifiers.command);
+                let hits = hits_visible(s, &mut self.pick_alpha, ux, uy, &|m| {
+                    self.mesh_locked.contains(&m)
+                });
+                let cur = match self.selected {
+                    Some(Sel::Mesh(m)) => Some(m),
+                    _ => None,
+                };
+                let hit = if add {
+                    hits.first().copied()
+                } else {
+                    cycle_pick(&hits, cur, at, self.last_pick)
+                };
+                self.last_pick = (!add).then_some(at);
+                match (add, hit) {
+                    (true, Some(mi)) => {
+                        if self.multi_sel.is_empty()
+                            && let Some(cur) = cur
+                        {
+                            self.multi_sel.push(cur);
+                        }
+                        if let Some(i) = self.multi_sel.iter().position(|&m| m == mi) {
+                            self.multi_sel.remove(i);
+                        } else {
+                            self.multi_sel.push(mi);
+                        }
+                        self.selected = self.multi_sel.last().copied().map(Sel::Mesh);
+                    }
+                    (true, None) => {}
+                    // clicking empty canvas deselects, as with the arrow
+                    (false, hit) => {
+                        self.selected = hit.map(Sel::Mesh);
+                        self.multi_sel.clear();
+                        self.multi_sel.extend(hit);
+                    }
+                }
+            }
             let mut targets: Vec<((u8, usize), Vec<Pos2>)> = Vec::new();
-            if let Some(Sel::Deformer(di)) = self.selected
-                && let Some((grid, _, _)) = s.puppet.warp_grid(di)
-            {
-                let (gp, _) = grid.as_chunks::<2>();
-                targets.push(((2, di), gp.iter().map(|p| to_screen(p[0], p[1])).collect()));
-            }
-            let mut meshes = self.multi_sel.clone();
-            if let Some(Sel::Mesh(mi)) = self.selected
-                && !meshes.contains(&mi)
-            {
-                meshes.push(mi);
-            }
-            for mi in meshes {
-                if let Some(g) = s.puppet.mesh_geometry(mi) {
-                    let (gp, _) = g.positions.as_chunks::<2>();
-                    targets.push(((1, mi), gp.iter().map(|p| to_screen(p[0], p[1])).collect()));
+            for key in brush_targets(s, self.selected, &self.multi_sel, &self.mesh_locked) {
+                let pts: Option<Vec<Pos2>> = match key {
+                    (2, di) => s.puppet.warp_grid(di).map(|(grid, _, _)| {
+                        grid.as_chunks::<2>().0.iter().map(|p| to_screen(p[0], p[1])).collect()
+                    }),
+                    (_, mi) => s.puppet.mesh_geometry(mi).map(|g| {
+                        g.positions
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|p| to_screen(p[0], p[1]))
+                            .collect()
+                    }),
+                };
+                if let Some(pts) = pts {
+                    targets.push((key, pts));
                 }
             }
             let (pen_size, pen_strength) = self.pen.brush(&self.prefs);
@@ -3648,52 +3694,11 @@ impl EditorUi {
                 self.brush_w.clear();
                 log::debug!("brush selection cleared");
             }
-            // painting over meshes selects them, as Cubism's brush does, so
-            // the same stroke picks the objects and weights their points
-            let painting = !alt
-                && !b_down
-                && (resp.drag_started() || resp.clicked() || resp.dragged())
-                && self.brush_last.is_none_or(|l| ptr.is_some_and(|p| l.distance(p) >= r * 0.15));
-            if painting
-                && let Some(p) = ptr
-                && !matches!(self.selected, Some(Sel::Deformer(_)))
-            {
-                let mut picked = Vec::new();
-                for mi in 0..s.puppet.model().art_meshes.len() {
-                    let hidden = self.mesh_locked.contains(&mi)
-                        || !mesh_pickable(s, mi)
-                        || targets.iter().any(|(k, _)| *k == (1, mi));
-                    if hidden {
-                        continue;
-                    }
-                    let Some(g) = s.puppet.mesh_geometry(mi) else { continue };
-                    let (gp, _) = g.positions.as_chunks::<2>();
-                    let pts: Vec<Pos2> = gp.iter().map(|q| to_screen(q[0], q[1])).collect();
-                    if pts.iter().any(|q| q.distance(p) < r) {
-                        picked.push(mi);
-                        targets.push(((1, mi), pts));
-                    }
-                }
-                if !picked.is_empty() {
-                    if self.multi_sel.is_empty()
-                        && let Some(Sel::Mesh(cur)) = self.selected
-                    {
-                        self.multi_sel.push(cur);
-                    }
-                    for &mi in &picked {
-                        if !self.multi_sel.contains(&mi) {
-                            self.multi_sel.push(mi);
-                        }
-                    }
-                    self.selected = self.multi_sel.last().copied().map(Sel::Mesh);
-                }
-            }
             if b_down {
             } else if let Some(p) = ptr
-                && (resp.drag_started() || resp.clicked() || resp.dragged())
+                && (resp.drag_started() || resp.dragged())
             {
                 let dab = resp.drag_started()
-                    || resp.clicked()
                     || self.brush_last.is_none_or(|l| l.distance(p) >= r * 0.15);
                 if dab {
                     self.brush_last = Some(p);
