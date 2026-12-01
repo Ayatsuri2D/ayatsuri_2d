@@ -2,6 +2,11 @@
 
 ## Unreleased
 ### Added
+- **Select on a parameter.** Right-click a parameter's name (or its slider)
+  and choose Select: every art mesh, warp deformer, rotation deformer and
+  bone keyed on that parameter is picked at once, outlined on the canvas
+  and highlighted in the Deformer palette, like Cubism's Select. Before,
+  only the meshes were picked and the deformers were left out.
 - **3D Rotation Expression.** Modeling > Parameter > 3D Rotation
   Expression… (Cubism 5.1's tool of the same name) registers the selected
   meshes, warps and rotation deformers, maps an X and/or a Y parameter,

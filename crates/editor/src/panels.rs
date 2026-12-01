@@ -21477,6 +21477,41 @@ mod key_cmd_tests {
         assert!(ed.multi_sel.is_empty());
     }
 
+    /// Select on a parameter picks every mesh and deformer keyed on it:
+    /// the warp and the mesh here, not the deformer without keys, with
+    /// the deformer as the selection so the pick counts as a group.
+    #[test]
+    fn select_on_a_parameter_picks_its_keyed_meshes_and_deformers() {
+        use ayatsuri_core::edit::{NewDeformer, Target, add_keys, create_deformer};
+        let mut ed = editor();
+        let (warp, loose) = {
+            let s = ed.session.as_mut().unwrap();
+            let mut warp = 0;
+            let mut loose = 0;
+            s.edit(|m| {
+                let kind = NewDeformer::Warp { rows: 1, cols: 1 };
+                let make = |m: &mut Model, id: &str| {
+                    create_deformer(m, kind, &[], None, (0.0, 0.0, 1.0, 1.0), None, id.into())
+                        .unwrap()
+                };
+                warp = make(m, "Keyed");
+                loose = make(m, "Loose");
+                add_keys(m, Target::Deformer(warp), 0, &[-1.0, 1.0])
+            });
+            (warp, loose)
+        };
+        ed.selected = Some(Sel::Deformer(loose));
+        ed.def_pick = vec![loose];
+        ed.run_param_cmd(param_menu::ParamCmd::Select(0));
+        assert_eq!(ed.multi_sel, vec![0]);
+        assert_eq!(ed.def_pick, vec![warp]);
+        assert_eq!(ed.selected, Some(Sel::Deformer(warp)));
+        // what Reflect and friends act on is the whole pick
+        let targets = ed.param_targets();
+        assert!(targets.contains(&Target::ArtMesh(0)) && targets.contains(&Target::Deformer(warp)));
+        assert!(!targets.contains(&Target::Deformer(loose)));
+    }
+
     #[test]
     fn a_replicated_blend_shape_is_still_a_blend_shape() {
         let mut ed = editor();
