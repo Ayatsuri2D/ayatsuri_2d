@@ -357,14 +357,18 @@ fn build_with(doc: &Document, atlas: bool) -> Result<Imported, ImportError> {
     };
 
     let mut meshes: Vec<ArtMesh> = Vec::with_capacity(kept.len());
-    let mut clip_base: Option<u32> = None;
+    // the nearest unclipped layer below, and the folder it sits in: a
+    // clipping group never crosses a folder boundary in Photoshop or Clip
+    // Studio, so a clipped layer at the top of one folder is not cut by the
+    // last layer of the folder below
+    let mut clip_base: Option<(u32, &Vec<String>)> = None;
     for (n, (((layer, (tx, ty, tw, th)), (page, ax, ay)), tile)) in
         kept.iter().zip(spots.iter()).zip(tiles.iter()).enumerate()
     {
         let masks = if layer.clip_to_below {
-            clip_base.map(|b| vec![b]).unwrap_or_default()
+            clip_base.filter(|(_, g)| **g == layer.groups).map(|(b, _)| vec![b]).unwrap_or_default()
         } else {
-            clip_base = Some(n as u32);
+            clip_base = Some((n as u32, &layer.groups));
             Vec::new()
         };
         let (pw, ph) = match atlases.get_mut(*page) {
@@ -475,6 +479,25 @@ mod tests {
         assert_eq!((glow.blend, glow.opacities), (screen, vec![1.0]));
         assert!(part("Plain").is_none(), "a Normal folder at full opacity looks the same direct");
         assert_eq!(part("Faded").map(|o| o.opacities), Some(vec![0.5]));
+    }
+
+    #[test]
+    fn a_clipped_layer_never_clips_to_a_base_in_another_folder() {
+        let mut base = layer("skin", "Face", 0);
+        base.groups = vec!["Face".into()];
+        let mut shade = layer("shade", "Face", 8);
+        shade.clip_to_below = true;
+        let mut stray = layer("stray", "Hair", 16);
+        stray.clip_to_below = true;
+        let doc =
+            Document { width: 64, height: 16, layers: vec![base, shade, stray], folders: vec![] };
+        let built = build(&doc).unwrap();
+        let mesh = |name: &str| {
+            let i = built.mesh_names.iter().position(|n| n == name).unwrap();
+            &built.model.art_meshes[i]
+        };
+        assert_eq!(mesh("shade").masks, vec![0], "clipped to the skin in its own folder");
+        assert!(mesh("stray").masks.is_empty(), "the hair layer has no base in its folder");
     }
 
     #[test]

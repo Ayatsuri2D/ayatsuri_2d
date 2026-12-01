@@ -56,6 +56,22 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **PSD import rewritten over `tinypsd`.** The old `psd` crate (unmaintained
+  since January 2024) threw away the folder record, never read layer masks,
+  panicked on 16-bit files and had no zip decoder. Now: a hidden folder
+  hides every layer in it; a folder's opacity and blend mode apply (as an
+  offscreen part); raster and vector layer masks are multiplied into the
+  layer's alpha, so a masked full-canvas fill no longer covers the whole
+  model; 16 and 32-bit depth, zip compression, CMYK, indexed, duotone and
+  bitmap colour all open; a PSB says to save as PSD instead of a parse
+  error; nested folders written with `lsdk` keep their tree; blend modes
+  moc3 cannot carry (Difference, Subtract, Divide, Pin Light, Hard Mix,
+  Darker and Lighter Color, Saturation, Luminosity, Dissolve) draw normal
+  with a log line instead of silently. A clipped layer now clips only to a
+  base in its own folder, as Photoshop and Clip Studio do.
+- **A mesh whose texture page is missing draws nothing** in the GPU
+  renderer, as the CPU renderer always did, instead of a white stand-in
+  that made a bad import look like a white sheet over the model.
 - **Flip drifted a keyed object sideways.** Flip mirrored every keyform
   across the box of all of them together, so a warp keyed to slide
   further one way than the other (an iris with more room on the nose side)

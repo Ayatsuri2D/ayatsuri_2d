@@ -350,7 +350,6 @@ pub struct GpuRenderer {
     // render target and must not also be sampled
     dummy_mode_bind: Option<wgpu::BindGroup>,
     textures: Vec<Slot>,
-    white: Option<wgpu::BindGroup>,
     offscreen: Option<Offscreen>,
     vbuf: Option<wgpu::Buffer>,
     ibuf: Option<wgpu::Buffer>,
@@ -783,14 +782,12 @@ impl GpuRenderer {
             mode_bufs,
             dummy_mode_bind: None,
             textures: Vec::new(),
-            white: None,
             offscreen: None,
             vbuf: None,
             ibuf: None,
             vcap: 0,
             icap: 0,
         };
-        me.white = Some(me.upload_texture_bind(device, queue, 1, 1, &[255, 255, 255, 255]));
         let dummy = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("ayatsuri-dummy-mask"),
@@ -1317,11 +1314,8 @@ impl GpuRenderer {
                         mp.set_vertex_buffer(0, vbuf.slice(..));
                         mp.set_index_buffer(ibuf.slice(..), wgpu::IndexFormat::Uint32);
                         for (range, texture) in shapes {
-                            let Some(bind) = self
-                                .textures
-                                .get(*texture as usize)
-                                .and_then(Slot::bind)
-                                .or(self.white.as_ref())
+                            let Some(bind) =
+                                self.textures.get(*texture as usize).and_then(Slot::bind)
                             else {
                                 continue;
                             };
@@ -1373,11 +1367,10 @@ impl GpuRenderer {
                     (indices, &layer.bind, *blend, *mask)
                 }
                 Cmd::Draw { indices, texture, blend, mask } => {
-                    let Some(bind) = self
-                        .textures
-                        .get(*texture as usize)
-                        .and_then(Slot::bind)
-                        .or(self.white.as_ref())
+                    // a mesh whose page is missing draws nothing, as the CPU
+                    // renderer does; a white stand-in made a bad import look
+                    // like a white sheet over the model
+                    let Some(bind) = self.textures.get(*texture as usize).and_then(Slot::bind)
                     else {
                         continue;
                     };

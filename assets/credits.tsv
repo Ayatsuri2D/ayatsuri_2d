@@ -245,7 +245,6 @@ presser	0.3.1	MIT OR Apache-2.0	https://github.com/EmbarkStudios/presser
 proc-macro-crate	3.5.0	MIT OR Apache-2.0	https://github.com/bkchr/proc-macro-crate
 proc-macro2	1.0.107	MIT OR Apache-2.0	https://github.com/dtolnay/proc-macro2
 profiling	1.0.18	MIT OR Apache-2.0	https://github.com/aclysma/profiling
-psd	0.3.5	MIT/Apache-2.0	https://github.com/chinedufn/psd
 pulseaudio	0.3.1	MIT	https://github.com/colinmarc/pulseaudio-rs
 pxfm	0.1.30	BSD-3-Clause OR Apache-2.0	https://github.com/awxkee/pxfm
 quick-error	2.0.1	MIT/Apache-2.0	http://github.com/tailhook/quick-error
@@ -325,6 +324,7 @@ thiserror	2.0.21	MIT OR Apache-2.0	https://github.com/dtolnay/thiserror
 thiserror-impl	1.0.69	MIT OR Apache-2.0	https://github.com/dtolnay/thiserror
 thiserror-impl	2.0.21	MIT OR Apache-2.0	https://github.com/dtolnay/thiserror
 tiff	0.11.3	MIT	https://github.com/image-rs/image-tiff
+tinypsd	0.1.0	MIT	https://github.com/varnholt/tinypsd
 tinystr	0.8.4	Unicode-3.0	https://github.com/unicode-org/icu4x
 tokio	1.53.2	MIT	https://github.com/tokio-rs/tokio
 toml_datetime	1.1.2+spec-1.1.0	MIT OR Apache-2.0	https://github.com/toml-rs/toml

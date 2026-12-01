@@ -19,7 +19,8 @@ whether a format lives.
     crates/openmoc3   openmoc3          standalone reader for Live2D .moc3
     apps/ayatsuri                       the desktop app (eframe shell)
 
-    A planned ayatsuri-psd crate will handle PSD import.
+    Paint documents (PSD over the tinypsd crate, Krita, Clip Studio) are
+    read by crates/import behind its `documents` feature.
 
 The dependency rules below are enforced as a build failure by
 `cargo xtask layers`, the way FilmCraft enforces its layering.

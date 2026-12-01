@@ -1,27 +1,32 @@
-// Photoshop documents through the `psd` crate (MIT/Apache). Each layer
-// comes back at full canvas size, so it is cropped to its own bounds right
-// away; holding every layer canvas-sized would cost gigabytes on a big
-// illustration.
-//
-// Three things in psd 0.3.5 read backwards and are corrected here, checked
-// against the crate's own fixtures and the published format notes:
-//   visible()            flag bit 1 set means HIDDEN; the crate says visible
-//   is_clipping_mask()   true for clipping BASES (byte 0), so a clipped
-//                        layer is one where it reports false
-//   layer_right/bottom   stored minus one, i.e. inclusive
-// The crate can also panic on malformed files, so parsing runs behind
-// catch_unwind: a bad PSD is an error message, never a crashed editor.
+// Photoshop documents through `tinypsd` (MIT, no dependencies, no unsafe,
+// bounds checked and fuzzed upstream). It hands back Photoshop's flat layer
+// list, bottom to top, with the group markers still in it: a folder record
+// above a group's content and a bounding divider below it. This file turns
+// that list into the shared layer tree, and applies what Photoshop (and
+// Clip Studio, which writes PSDs the same way) composite before the layer
+// is drawn:
+//   - a hidden folder hides everything in it;
+//   - a folder's opacity and blend mode become an offscreen part (`Folder`);
+//   - raster and vector layer masks are multiplied into the layer's alpha,
+//     the way the Clip Studio importer bakes its masks;
+//   - 8, 16 and 32-bit depth, raw, RLE and zip compression and RGB, grey,
+//     CMYK, indexed, duotone and bitmap colour all arrive as 8-bit RGBA.
+// Fill opacity (Photoshop's second slider, `iOpa`) is not read by the
+// crate and is left at 100%.
 
 use crate::ImportError;
 use crate::layers::{Blend, Document, Folder, Layer};
+use tinypsd::{LayerMask, LoadOptions, PixelFormat, Rect, SectionDivider, VectorMask};
 
-/// A layer or folder name without the NUL some writers end it with.
-fn clean(name: &str) -> String {
-    name.trim_end_matches('\0').to_string()
-}
+/// The biggest layer the reader will decode: 16384 x 16384 pixels, the
+/// texture pages' ceiling anyway. Guards against a hostile file asking
+/// for gigabytes.
+const MAX_LAYER_PIXELS: usize = 16384 * 16384;
 
 /// Read a .psd into a layered document, bottom layer first.
 pub fn read_psd(bytes: &[u8]) -> Result<Document, ImportError> {
+    // the crate is bounds checked; the guard stays so a bug in it can never
+    // take the editor down with an open model
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_inner(bytes))) {
         Ok(result) => result,
         Err(_) => Err(ImportError::Export(
@@ -30,140 +35,693 @@ pub fn read_psd(bytes: &[u8]) -> Result<Document, ImportError> {
     }
 }
 
+/// An open group while the layer list is walked top-down.
+struct Open {
+    /// Its path, outermost folder first, as the model names parts.
+    path: Vec<String>,
+    /// Whether it or any folder above it has its eye closed.
+    hidden: bool,
+}
+
 fn read_inner(bytes: &[u8]) -> Result<Document, ImportError> {
-    let psd = psd::Psd::from_bytes(bytes).map_err(|e| ImportError::Export(format!("psd: {e}")))?;
-    let (cw, ch) = (psd.width(), psd.height());
-    let groups = psd.groups();
-    // folder names as the model uses them: siblings sharing a name (some
-    // writers save every folder as "Unnamed Layer") are numbered so their
-    // layers do not end up in one part
-    let mut ids: Vec<u32> = groups.keys().copied().collect();
-    ids.sort_unstable();
-    let mut names = std::collections::HashMap::new();
-    let mut seen = std::collections::HashMap::new();
-    for id in ids {
-        let Some(g) = groups.get(&id) else { continue };
-        let base = clean(g.name());
-        let n = seen.entry((g.parent_id(), base.clone())).or_insert(0u32);
-        *n += 1;
-        names.insert(id, if *n == 1 { base } else { format!("{base} {n}") });
-    }
-    let name_of = |id: u32| names.get(&id).cloned().unwrap_or_default();
-
-    // the crate lists layers top-down; the model wants bottom-up
-    let mut layers = Vec::with_capacity(psd.layers().len());
-    for l in psd.layers().iter().rev() {
-        let left = l.layer_left().clamp(0, cw as i32);
-        let top = l.layer_top().clamp(0, ch as i32);
-        let right = l.layer_right().saturating_add(1).clamp(0, cw as i32);
-        let bottom = l.layer_bottom().saturating_add(1).clamp(0, ch as i32);
-        let (w, h) = ((right - left).max(0) as u32, (bottom - top).max(0) as u32);
-
-        let mut path = Vec::new();
-        let mut cur = l.parent_id();
-        let mut hops = 0;
-        while let Some(id) = cur {
-            let Some(g) = groups.get(&id) else { break };
-            path.push(name_of(id));
-            cur = g.parent_id();
-            hops += 1;
-            if hops > 64 {
-                break;
+    let options = LoadOptions {
+        pixel_format: PixelFormat::Rgba8,
+        load_layer_pixels: true,
+        load_composite: false,
+        max_pixels: MAX_LAYER_PIXELS,
+    };
+    let psd = tinypsd::load(bytes, &options).map_err(|e| {
+        ImportError::Export(match e.code {
+            tinypsd::ErrorCode::UnsupportedVersion => {
+                "psd: this is a PSB (large document); save it as a PSD first".to_string()
             }
-        }
-        path.reverse();
+            _ => format!("psd: {e}"),
+        })
+    })?;
+    let (cw, ch) = (psd.width().max(0) as u32, psd.height().max(0) as u32);
 
-        let mut rgba = Vec::new();
-        if w > 0 && h > 0 {
-            let full = l.rgba();
-            rgba.reserve((w * h * 4) as usize);
-            for y in top..bottom {
-                let row = ((y as u32 * cw + left as u32) * 4) as usize;
-                if let Some(slice) = full.get(row..row + (w * 4) as usize) {
-                    rgba.extend_from_slice(slice);
-                } else {
-                    rgba.extend(std::iter::repeat_n(0u8, (w * 4) as usize));
+    let mut layers = Vec::with_capacity(psd.layers.len());
+    let mut folders = Vec::new();
+    let mut stack: Vec<Open> = Vec::new();
+    // sibling folders sharing a name (some writers save every folder as
+    // "Unnamed Layer") are numbered so their layers do not end up in one part
+    let mut seen: std::collections::HashMap<(Vec<String>, String), u32> =
+        std::collections::HashMap::new();
+
+    // Photoshop stores the list bottom-up; top-down, a folder record opens
+    // its group and the bounding divider below the content closes it
+    for l in psd.layers.iter().rev() {
+        match l.section_divider {
+            SectionDivider::OpenFolder | SectionDivider::ClosedFolder => {
+                let parent: Vec<String> = stack.last().map(|o| o.path.clone()).unwrap_or_default();
+                let base = clean(&l.name);
+                let n = seen.entry((parent.clone(), base.clone())).or_insert(0);
+                *n += 1;
+                let name = if *n == 1 { base } else { format!("{base} {n}") };
+                let mut path = parent;
+                path.push(name);
+                let hidden = !l.visible || stack.last().is_some_and(|o| o.hidden);
+                folders.push(Folder {
+                    path: path.clone(),
+                    blend: blend_of(&l.blend_mode, &l.name, "folder"),
+                    opacity: l.opacity as f32 / 255.0,
+                });
+                stack.push(Open { path, hidden });
+            }
+            SectionDivider::BoundingSectionDivider => {
+                if stack.pop().is_none() {
+                    log::warn!("psd: a group ends that never began; the file's layer tree is odd");
                 }
             }
-        }
-        layers.push(Layer {
-            name: clean(l.name()),
-            groups: path,
-            x: left,
-            y: top,
-            width: w,
-            height: h,
-            rgba,
-            visible: !l.visible(),
-            opacity: l.opacity() as f32 / 255.0,
-            clip_to_below: !l.is_clipping_mask(),
-            // the psd crate keeps its BlendMode type private; its discriminants
-            // are Photoshop's order
-            blend: crate::layers::paint_blend(blend_name(l.blend_mode() as u8)).unwrap_or_else(
-                || {
-                    log::warn!(
-                        "psd: layer {:?} blends as {:?}, which moc3 has no mode for; drawn normal",
-                        l.name(),
-                        l.blend_mode()
-                    );
-                    Blend::NORMAL
-                },
-            ),
-        });
-    }
-    // folders that composite as one image: every group but pass-through
-    let mut folders = Vec::new();
-    for (id, g) in groups.iter() {
-        let code = g.blend_mode() as u8;
-        if code == 0 {
-            continue;
-        }
-        let mut path = vec![name_of(*id)];
-        let mut cur = g.parent_id();
-        let mut hops = 0;
-        while let Some(pid) = cur {
-            let Some(p) = groups.get(&pid).filter(|_| pid != *id) else { break };
-            path.push(name_of(pid));
-            cur = p.parent_id();
-            hops += 1;
-            if hops > 64 {
-                break;
+            SectionDivider::None | SectionDivider::Other => {
+                let hidden = stack.last().is_some_and(|o| o.hidden);
+                let groups = stack.last().map(|o| o.path.clone()).unwrap_or_default();
+                layers.push(pixel_layer(l, groups, hidden));
             }
         }
-        path.reverse();
-        let blend = crate::layers::paint_blend(blend_name(code)).unwrap_or_else(|| {
-            log::warn!(
-                "psd: folder {:?} blends in a way moc3 has no mode for; drawn normal",
-                g.name()
-            );
-            Blend::NORMAL
-        });
-        folders.push(Folder { path, blend, opacity: g.opacity() as f32 / 255.0 });
     }
+    if !stack.is_empty() {
+        log::warn!("psd: {} group(s) never end; the file's layer tree is odd", stack.len());
+    }
+    layers.reverse();
     Ok(Document { width: cw, height: ch, layers, folders })
 }
 
-/// The psd crate keeps its BlendMode type private; its discriminants are
-/// Photoshop's order.
-fn blend_name(code: u8) -> &'static str {
-    match code {
-        0 => "pass through",
-        1 => "normal",
-        3 => "darken",
-        4 => "multiply",
-        5 => "color burn",
-        6 => "linear burn",
-        8 => "lighten",
-        9 => "screen",
-        10 => "color dodge",
-        11 => "linear dodge",
-        13 => "overlay",
-        14 => "soft light",
-        15 => "hard light",
-        16 => "vivid light",
-        17 => "linear light",
-        24 => "hue",
-        26 => "color",
+/// One pixel layer with its masks baked into the alpha.
+fn pixel_layer(l: &tinypsd::Layer, groups: Vec<String>, hidden_by_folder: bool) -> Layer {
+    let b = l.bounds;
+    let (w, h) = (b.width().max(0) as u32, b.height().max(0) as u32);
+    let mut rgba = l.image.pixels.clone();
+    let want = (w as usize) * (h as usize) * 4;
+    if rgba.len() != want {
+        // a layer the reader left without pixels (or an odd size): empty,
+        // never a slice read past its end
+        rgba = vec![0; want];
+    }
+    if let Some(mask) = &l.mask
+        && !mask.disabled
+    {
+        apply_raster_mask(&mut rgba, b, mask);
+    }
+    if let Some(mask) = &l.vector_mask
+        && !mask.disabled
+    {
+        apply_vector_mask(&mut rgba, b, mask);
+    }
+    Layer {
+        name: clean(&l.name),
+        groups,
+        x: b.left,
+        y: b.top,
+        width: w,
+        height: h,
+        rgba,
+        visible: l.visible && !hidden_by_folder,
+        opacity: l.opacity as f32 / 255.0,
+        clip_to_below: l.clipping,
+        blend: blend_of(&l.blend_mode, &l.name, "layer"),
+    }
+}
+
+/// A layer or folder name without the NUL some writers end it with.
+fn clean(name: &str) -> String {
+    name.trim_end_matches('\0').to_string()
+}
+
+/// Photoshop's four-letter blend key as a mesh blend. Keys moc3 has no
+/// mode for draw normal, with a warning.
+fn blend_of(key: &[u8; 4], name: &str, what: &str) -> Blend {
+    let known = match key {
+        b"pass" => "pass through",
+        b"norm" => "normal",
+        b"dark" => "darken",
+        b"mul " => "multiply",
+        b"idiv" => "color burn",
+        b"lbrn" => "linear burn",
+        b"lite" => "lighten",
+        b"scrn" => "screen",
+        b"div " => "color dodge",
+        b"lddg" => "linear dodge",
+        b"over" => "overlay",
+        b"sLit" => "soft light",
+        b"hLit" => "hard light",
+        b"vLit" => "vivid light",
+        b"lLit" => "linear light",
+        b"hue " => "hue",
+        b"colr" => "color",
         _ => "",
+    };
+    crate::layers::paint_blend(known).unwrap_or_else(|| {
+        log::warn!(
+            "psd: {what} {name:?} blends as {:?}, which moc3 has no mode for; drawn normal",
+            String::from_utf8_lossy(key)
+        );
+        Blend::NORMAL
+    })
+}
+
+/// Multiply a raster mask into the alpha of a `bounds`-sized RGBA layer.
+fn apply_raster_mask(rgba: &mut [u8], bounds: Rect, mask: &LayerMask) {
+    let w = bounds.width().max(0) as usize;
+    for (row, y) in rgba.chunks_mut(w * 4).zip(bounds.top..bounds.bottom) {
+        for (px, x) in row.chunks_mut(4).zip(bounds.left..bounds.right) {
+            let m = mask.value_at(x, y) as u32;
+            if let Some(a) = px.get_mut(3) {
+                *a = ((*a as u32 * m + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+/// How many sub-scanlines each pixel row is sampled on when a vector mask
+/// is rasterised: coverage comes in sixteenths vertically and exactly
+/// along a row.
+const SUBROWS: usize = 16;
+
+/// Multiply a vector mask (bezier paths, even-odd) into the alpha of a
+/// `bounds`-sized RGBA layer.
+fn apply_vector_mask(rgba: &mut [u8], bounds: Rect, mask: &VectorMask) {
+    let w = bounds.width().max(0) as usize;
+    if w == 0 {
+        return;
+    }
+    // "starts filled" paths begin from a full canvas and the shapes cut
+    // holes in it: the same as the inverse of the shapes
+    let invert = mask.inverted != mask.starts_filled;
+    let edges = flatten(mask);
+    let mut coverage = vec![0f32; w];
+    let mut xs: Vec<f32> = Vec::new();
+    for (row, y) in rgba.chunks_mut(w * 4).zip(bounds.top..bounds.bottom) {
+        coverage.iter_mut().for_each(|c| *c = 0.0);
+        for s in 0..SUBROWS {
+            let sy = y as f32 + (s as f32 + 0.5) / SUBROWS as f32;
+            xs.clear();
+            for &((x0, y0), (x1, y1)) in &edges {
+                // half-open in y so a vertex is counted once
+                if (y0 <= sy) != (y1 <= sy) {
+                    let t = (sy - y0) / (y1 - y0);
+                    xs.push(x0 + t * (x1 - x0) - bounds.left as f32);
+                }
+            }
+            xs.sort_by(f32::total_cmp);
+            // even-odd: every other span between crossings is inside
+            for &[a, b] in xs.as_chunks::<2>().0 {
+                add_span(&mut coverage, a, b, 1.0 / SUBROWS as f32);
+            }
+        }
+        for (px, c) in row.chunks_mut(4).zip(coverage.iter()) {
+            let mut c = c.clamp(0.0, 1.0);
+            if invert {
+                c = 1.0 - c;
+            }
+            if let Some(a) = px.get_mut(3) {
+                *a = (*a as f32 * c).round() as u8;
+            }
+        }
+    }
+}
+
+/// Add `weight` times the covered fraction of each pixel in [a, b) (layer
+/// pixel units) to `coverage`.
+fn add_span(coverage: &mut [f32], a: f32, b: f32, weight: f32) {
+    let n = coverage.len() as f32;
+    let (a, b) = (a.clamp(0.0, n), b.clamp(0.0, n));
+    if b <= a {
+        return;
+    }
+    let (ia, ib) = (a.floor() as usize, b.ceil() as usize);
+    for (i, c) in coverage.iter_mut().enumerate().take(ib).skip(ia) {
+        let (l, r) = (i as f32, i as f32 + 1.0);
+        let covered = b.min(r) - a.max(l);
+        if covered > 0.0 {
+            *c += covered * weight;
+        }
+    }
+}
+
+/// How many straight pieces each bezier segment is cut into.
+const CURVE_STEPS: usize = 16;
+
+/// The mask's subpaths as straight edges in document pixels, every
+/// subpath closed (Photoshop fills open ones as if closed).
+fn flatten(mask: &VectorMask) -> Vec<((f32, f32), (f32, f32))> {
+    let mut edges = Vec::new();
+    for sub in &mask.subpaths {
+        let n = sub.knots.len();
+        if n < 2 {
+            continue;
+        }
+        let mut points: Vec<(f32, f32)> = Vec::with_capacity(n * CURVE_STEPS);
+        for i in 0..n {
+            let (Some(k0), Some(k1)) = (sub.knots.get(i), sub.knots.get((i + 1) % n)) else {
+                continue;
+            };
+            let p0 = (k0.anchor.x, k0.anchor.y);
+            let p1 = (k0.outgoing.x, k0.outgoing.y);
+            let p2 = (k1.incoming.x, k1.incoming.y);
+            let p3 = (k1.anchor.x, k1.anchor.y);
+            for s in 0..CURVE_STEPS {
+                let t = s as f32 / CURVE_STEPS as f32;
+                let u = 1.0 - t;
+                let x = u * u * u * p0.0
+                    + 3.0 * u * u * t * p1.0
+                    + 3.0 * u * t * t * p2.0
+                    + t * t * t * p3.0;
+                let y = u * u * u * p0.1
+                    + 3.0 * u * u * t * p1.1
+                    + 3.0 * u * t * t * p2.1
+                    + t * t * t * p3.1;
+                points.push((x, y));
+            }
+        }
+        for i in 0..points.len() {
+            let (Some(&a), Some(&b)) = (points.get(i), points.get((i + 1) % points.len())) else {
+                continue;
+            };
+            if a != b {
+                edges.push((a, b));
+            }
+        }
+    }
+    edges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A PSD builder for the tests: 8-bit RGB (or any depth), raw or RLE
+    /// or zip channel data, with the group markers and masks Photoshop
+    /// writes. Layers are given bottom to top.
+    struct Psd {
+        width: u32,
+        height: u32,
+        depth: u16,
+        layers: Vec<Vec<u8>>,
+    }
+
+    /// A test mask: its bounds (top, left, bottom, right), the default
+    /// colour outside them and its values.
+    type TestMask<'a> = ((i32, i32, i32, i32), u8, &'a [u8]);
+
+    struct TestLayer<'a> {
+        name: &'a str,
+        bounds: (i32, i32, i32, i32),
+        rgba: &'a [u8],
+        opacity: u8,
+        visible: bool,
+        clipping: bool,
+        blend: &'a [u8; 4],
+        divider: Option<u32>,
+        mask: Option<TestMask<'a>>,
+        compression: u16,
+    }
+
+    impl Default for TestLayer<'_> {
+        fn default() -> Self {
+            Self {
+                name: "L",
+                bounds: (0, 0, 0, 0),
+                rgba: &[],
+                opacity: 255,
+                visible: true,
+                clipping: false,
+                blend: b"norm",
+                divider: None,
+                mask: None,
+                compression: 0,
+            }
+        }
+    }
+
+    fn be32(v: u32) -> [u8; 4] {
+        v.to_be_bytes()
+    }
+
+    /// One channel's bytes at the builder's depth, encoded as asked.
+    fn channel(depth: u16, compression: u16, values: &[u8], w: usize, h: usize) -> Vec<u8> {
+        let mut raw = Vec::new();
+        for &v in values {
+            match depth {
+                8 => raw.push(v),
+                16 => raw.extend_from_slice(&(v as u16 * 257).to_be_bytes()),
+                _ => unreachable!("depth"),
+            }
+        }
+        let mut out = compression.to_be_bytes().to_vec();
+        match compression {
+            0 => out.extend_from_slice(&raw),
+            1 => {
+                // RLE: one literal run per row, with the row byte counts first
+                let row = w * depth as usize / 8;
+                let rows: Vec<&[u8]> = raw.chunks(row.max(1)).collect();
+                assert_eq!(rows.len(), h);
+                for r in &rows {
+                    out.extend_from_slice(&((r.len() + 1) as u16).to_be_bytes());
+                }
+                for r in &rows {
+                    out.push((r.len() - 1) as u8);
+                    out.extend_from_slice(r);
+                }
+            }
+            2 => out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6)),
+            _ => unreachable!("compression"),
+        }
+        out
+    }
+
+    impl Psd {
+        fn new(width: u32, height: u32) -> Self {
+            Self { width, height, depth: 8, layers: Vec::new() }
+        }
+
+        fn layer(mut self, l: TestLayer) -> Self {
+            let (top, left, bottom, right) = l.bounds;
+            let (w, h) = ((right - left).max(0) as usize, (bottom - top).max(0) as usize);
+            let mut planes: Vec<(i16, Vec<u8>)> = Vec::new();
+            if w * h > 0 {
+                assert_eq!(l.rgba.len(), w * h * 4);
+                for (id, c) in [(-1i16, 3usize), (0, 0), (1, 1), (2, 2)] {
+                    let vals: Vec<u8> = l.rgba.chunks(4).map(|p| p[c]).collect();
+                    planes.push((id, channel(self.depth, l.compression, &vals, w, h)));
+                }
+            } else {
+                for id in [-1i16, 0, 1, 2] {
+                    planes.push((id, channel(self.depth, 0, &[], 0, 0)));
+                }
+            }
+            let mut mask_block = Vec::new();
+            if let Some((mb, default, values)) = l.mask {
+                let (mt, ml, mbm, mr) = mb;
+                let (mw, mh) = ((mr - ml) as usize, (mbm - mt) as usize);
+                assert_eq!(values.len(), mw * mh);
+                planes.push((-2, channel(self.depth, 0, values, mw, mh)));
+                for v in [mt, ml, mbm, mr] {
+                    mask_block.extend_from_slice(&v.to_be_bytes());
+                }
+                mask_block.push(default);
+                mask_block.push(0); // flags
+                mask_block.extend_from_slice(&[0, 0]); // padding
+            }
+
+            let mut rec = Vec::new();
+            for v in [top, left, bottom, right] {
+                rec.extend_from_slice(&v.to_be_bytes());
+            }
+            rec.extend_from_slice(&(planes.len() as u16).to_be_bytes());
+            for (id, data) in &planes {
+                rec.extend_from_slice(&id.to_be_bytes());
+                rec.extend_from_slice(&be32(data.len() as u32));
+            }
+            rec.extend_from_slice(b"8BIM");
+            rec.extend_from_slice(l.blend);
+            rec.push(l.opacity);
+            rec.push(u8::from(l.clipping));
+            rec.push(if l.visible { 0 } else { 2 });
+            rec.push(0);
+            // extra data: mask, blending ranges, pascal name, then blocks
+            let mut extra = Vec::new();
+            extra.extend_from_slice(&be32(mask_block.len() as u32));
+            extra.extend_from_slice(&mask_block);
+            extra.extend_from_slice(&be32(0)); // blending ranges
+            let name = l.name.as_bytes();
+            extra.push(name.len() as u8);
+            extra.extend_from_slice(name);
+            while (extra.len() - 8 - mask_block.len()) % 4 != 0 {
+                extra.push(0);
+            }
+            if let Some(kind) = l.divider {
+                extra.extend_from_slice(b"8BIMlsct");
+                extra.extend_from_slice(&be32(12));
+                extra.extend_from_slice(&be32(kind));
+                extra.extend_from_slice(b"8BIM");
+                extra.extend_from_slice(l.blend);
+            }
+            rec.extend_from_slice(&be32(extra.len() as u32));
+            rec.extend_from_slice(&extra);
+            let mut data = Vec::new();
+            for (_, d) in &planes {
+                data.extend_from_slice(d);
+            }
+            self.layers.push([rec, data].concat());
+            self
+        }
+
+        fn bytes(&self) -> Vec<u8> {
+            let mut out = b"8BPS\0\x01\0\0\0\0\0\0".to_vec();
+            out.extend_from_slice(&[0, 3]); // channels
+            out.extend_from_slice(&be32(self.height));
+            out.extend_from_slice(&be32(self.width));
+            out.extend_from_slice(&self.depth.to_be_bytes());
+            out.extend_from_slice(&[0, 3]); // RGB
+            out.extend_from_slice(&be32(0)); // colour mode data
+            out.extend_from_slice(&be32(0)); // image resources
+            // layer and mask info: records first, then every layer's data
+            let mut records = Vec::new();
+            let mut datas = Vec::new();
+            for l in &self.layers {
+                // each entry is rec ++ data; the record ends where the
+                // channel data starts, found by re-reading the lengths
+                let (rec, data) = split_layer(l);
+                records.extend_from_slice(rec);
+                datas.extend_from_slice(data);
+            }
+            let mut info = (self.layers.len() as i16).to_be_bytes().to_vec();
+            info.extend_from_slice(&records);
+            info.extend_from_slice(&datas);
+            if info.len() % 2 == 1 {
+                info.push(0);
+            }
+            let mut lmi = be32(info.len() as u32).to_vec();
+            lmi.extend_from_slice(&info);
+            out.extend_from_slice(&be32(lmi.len() as u32));
+            out.extend_from_slice(&lmi);
+            // merged image: raw, all zero
+            out.extend_from_slice(&[0, 0]);
+            out.extend(std::iter::repeat_n(
+                0u8,
+                (self.width * self.height) as usize * 3 * self.depth as usize / 8,
+            ));
+            out
+        }
+    }
+
+    /// Where a built layer's record ends and its channel data begins.
+    fn split_layer(l: &[u8]) -> (&[u8], &[u8]) {
+        let n = u16::from_be_bytes([l[16], l[17]]) as usize;
+        let mut data_len = 0usize;
+        for i in 0..n {
+            let at = 18 + i * 6 + 2;
+            data_len += u32::from_be_bytes([l[at], l[at + 1], l[at + 2], l[at + 3]]) as usize;
+        }
+        l.split_at(l.len() - data_len)
+    }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    fn solid(px: [u8; 4], n: usize) -> Vec<u8> {
+        px.repeat(n)
+    }
+
+    #[test]
+    fn layers_come_bottom_up_with_their_folders_and_flags() {
+        let red = solid(RED, 4);
+        let blue = solid(BLUE, 4);
+        let psd = Psd::new(8, 8)
+            .layer(TestLayer {
+                name: "base",
+                bounds: (0, 0, 2, 2),
+                rgba: &red,
+                ..Default::default()
+            })
+            .layer(TestLayer { name: "</Layer group>", divider: Some(3), ..Default::default() })
+            .layer(TestLayer {
+                name: "tint",
+                bounds: (2, 2, 4, 4),
+                rgba: &blue,
+                clipping: true,
+                opacity: 128,
+                blend: b"mul ",
+                ..Default::default()
+            })
+            .layer(TestLayer {
+                name: "Face",
+                divider: Some(1),
+                blend: b"pass",
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&psd).unwrap();
+        assert_eq!((doc.width, doc.height), (8, 8));
+        assert_eq!(doc.layers.len(), 2);
+        assert_eq!(doc.layers[0].name, "base");
+        assert!(doc.layers[0].groups.is_empty());
+        assert_eq!((doc.layers[0].x, doc.layers[0].y), (0, 0));
+        assert_eq!(doc.layers[0].rgba, red);
+        let tint = &doc.layers[1];
+        assert_eq!(tint.groups, vec!["Face".to_string()]);
+        assert_eq!((tint.x, tint.y, tint.width, tint.height), (2, 2, 2, 2));
+        assert!(tint.clip_to_below);
+        assert!((tint.opacity - 128.0 / 255.0).abs() < 1e-6);
+        assert_eq!(tint.blend, crate::layers::paint_blend("multiply").unwrap());
+        assert_eq!(doc.folders.len(), 1);
+        assert_eq!(doc.folders[0].path, vec!["Face".to_string()]);
+        assert!(!doc.folders[0].needs_layer(), "a pass-through folder draws its layers directly");
+    }
+
+    #[test]
+    fn a_hidden_folder_hides_its_layers_and_a_blending_one_is_recorded() {
+        let red = solid(RED, 1);
+        let psd = Psd::new(4, 4)
+            .layer(TestLayer { name: "</Layer group>", divider: Some(3), ..Default::default() })
+            .layer(TestLayer { name: "</Layer group>", divider: Some(3), ..Default::default() })
+            .layer(TestLayer {
+                name: "deep",
+                bounds: (0, 0, 1, 1),
+                rgba: &red,
+                ..Default::default()
+            })
+            .layer(TestLayer {
+                name: "Inner",
+                divider: Some(2),
+                blend: b"pass",
+                ..Default::default()
+            })
+            .layer(TestLayer {
+                name: "shown",
+                bounds: (1, 1, 2, 2),
+                rgba: &red,
+                ..Default::default()
+            })
+            .layer(TestLayer {
+                name: "Outer",
+                divider: Some(1),
+                visible: false,
+                opacity: 200,
+                blend: b"scrn",
+                ..Default::default()
+            })
+            .layer(TestLayer {
+                name: "top",
+                bounds: (2, 2, 3, 3),
+                rgba: &red,
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&psd).unwrap();
+        let by_name = |n: &str| doc.layers.iter().find(|l| l.name == n).unwrap();
+        assert!(!by_name("deep").visible, "hidden through two folders");
+        assert_eq!(by_name("deep").groups, vec!["Outer".to_string(), "Inner".to_string()]);
+        assert!(!by_name("shown").visible, "its own eye is open but the folder's is closed");
+        assert!(by_name("top").visible);
+        let outer = doc.folders.iter().find(|f| f.path == vec!["Outer".to_string()]).unwrap();
+        assert!(outer.needs_layer());
+        assert_eq!(outer.blend, crate::layers::paint_blend("screen").unwrap());
+        assert!((outer.opacity - 200.0 / 255.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_raster_mask_is_baked_into_the_alpha() {
+        let red = solid(RED, 16);
+        // a 4x4 red layer with a 2x2 mask over its top-left, black outside
+        let mask_values = [255, 0, 0, 255];
+        let psd = Psd::new(4, 4)
+            .layer(TestLayer {
+                name: "masked",
+                bounds: (0, 0, 4, 4),
+                rgba: &red,
+                mask: Some(((0, 0, 2, 2), 0, &mask_values)),
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&psd).unwrap();
+        let l = &doc.layers[0];
+        let alpha: Vec<u8> = l.rgba.chunks(4).map(|p| p[3]).collect();
+        let mut want = vec![0u8; 16];
+        want[0] = 255;
+        want[5] = 255;
+        assert_eq!(alpha, want);
+        assert_eq!(&l.rgba[..3], &[255, 0, 0], "colour stays, only alpha changes");
+    }
+
+    #[test]
+    fn sixteen_bit_rle_and_zip_layers_decode_like_eight_bit_raw() {
+        let px: Vec<u8> = (0..16u8).flat_map(|i| [i * 16, 255 - i * 16, 7, 200]).collect();
+        for (depth, compression) in [(8, 1), (16, 0), (16, 1), (8, 2), (16, 2)] {
+            let mut psd = Psd::new(4, 4);
+            psd.depth = depth;
+            let bytes = psd
+                .layer(TestLayer {
+                    name: "pix",
+                    bounds: (0, 0, 4, 4),
+                    rgba: &px,
+                    compression,
+                    ..Default::default()
+                })
+                .bytes();
+            let doc = read_psd(&bytes)
+                .unwrap_or_else(|e| panic!("depth {depth} compression {compression}: {e}"));
+            assert_eq!(doc.layers[0].rgba, px, "depth {depth} compression {compression}");
+        }
+    }
+
+    #[test]
+    fn a_vector_mask_fills_its_shape() {
+        // a square path over the left half of a 4x2 layer; built straight
+        // from the types since the test writer has no path records
+        let knot = |x: f32, y: f32| tinypsd::Knot {
+            incoming: tinypsd::Point { x, y },
+            anchor: tinypsd::Point { x, y },
+            outgoing: tinypsd::Point { x, y },
+            linked: false,
+        };
+        let mask = VectorMask {
+            subpaths: vec![tinypsd::Subpath {
+                closed: true,
+                knots: vec![knot(0.0, 0.0), knot(2.0, 0.0), knot(2.0, 2.0), knot(0.0, 2.0)],
+            }],
+            inverted: false,
+            linked: true,
+            disabled: false,
+            starts_filled: false,
+            density: None,
+            feather: None,
+        };
+        let bounds = Rect { top: 0, left: 0, bottom: 2, right: 4 };
+        let mut rgba = solid(RED, 8);
+        apply_vector_mask(&mut rgba, bounds, &mask);
+        let alpha: Vec<u8> = rgba.chunks(4).map(|p| p[3]).collect();
+        assert_eq!(alpha, vec![255, 255, 0, 0, 255, 255, 0, 0]);
+
+        let mut inv = solid(RED, 8);
+        apply_vector_mask(&mut inv, bounds, &VectorMask { inverted: true, ..mask.clone() });
+        let alpha: Vec<u8> = inv.chunks(4).map(|p| p[3]).collect();
+        assert_eq!(alpha, vec![0, 0, 255, 255, 0, 0, 255, 255]);
+    }
+
+    #[test]
+    fn unknown_blends_draw_normal_and_psb_is_refused_with_a_hint() {
+        let red = solid(RED, 1);
+        let psd = Psd::new(1, 1)
+            .layer(TestLayer {
+                name: "diff",
+                bounds: (0, 0, 1, 1),
+                rgba: &red,
+                blend: b"diff",
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&psd).unwrap();
+        assert_eq!(doc.layers[0].blend, Blend::NORMAL);
+
+        let mut psb = psd.clone();
+        psb[5] = 2;
+        let err = match read_psd(&psb) {
+            Err(e) => e.to_string(),
+            Ok(_) => panic!("a PSB header was read as a PSD"),
+        };
+        assert!(err.contains("PSB"), "{err}");
+        assert!(read_psd(b"not a psd at all").is_err());
     }
 }
