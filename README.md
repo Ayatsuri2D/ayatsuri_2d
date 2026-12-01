@@ -191,9 +191,9 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
 - **Ayatsuri API**: Cubism Editor's External Application Integration API on a
   port you choose (22033 by default). Apps must be allowed before they can
   drive anything, and the API window shows connected apps and live traffic.
-- **MCP server**: `ayatsuri2d-mcp` lets AI agents (Claude Code and other
-  MCP clients) read, pose, edit, screenshot and export the open project
-  through the same API, after you allow it once.
+- **Tool API for agents**: the same API lists and runs editor tools
+  (`Ayatsuri.ListTools`, `Ayatsuri.CallTool`); the separate `ayatsuri2d-mcp`
+  project bridges them to Claude Code and other MCP clients.
 - **Never loses work**: a crash undoes the edit it interrupted, saves a
   recovery copy and a full log, and the next start offers to recover it.
   Autosave every two minutes.

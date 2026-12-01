@@ -180,7 +180,7 @@ pub(crate) fn handle_tool(
             "Response",
             &method,
             rid,
-            json!({ "Tools": crate::panels::mcp_tools::catalogue() }),
+            json!({ "Tools": crate::panels::api_tools::catalogue() }),
         )),
         "Ayatsuri.CallTool" => {
             let Some(name) = data.get("Name").and_then(Value::as_str).filter(|n| !n.is_empty())

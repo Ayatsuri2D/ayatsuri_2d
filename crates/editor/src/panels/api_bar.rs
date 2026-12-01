@@ -91,7 +91,7 @@ impl EditorUi {
         let Some(server) = &self.api.server else { return };
         let shared = server.shared.clone();
 
-        // tool calls from the MCP bridge, one frame's worth, each answered
+        // tool calls from agent bridges (ayatsuri2d-mcp), one frame's worth, each answered
         // on the channel its connection waits on
         loop {
             let call = lock(&shared.tools).pop_front();
