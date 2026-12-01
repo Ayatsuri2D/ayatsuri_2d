@@ -13,7 +13,9 @@
 
 use std::collections::HashMap;
 
-use ayatsuri_format::model::{AlphaBlend, Blend, BoneData, DeformerKind, Model, PhysicsIo, flags};
+use ayatsuri_format::model::{
+    AlphaBlend, Blend, BoneData, ColorBlend, DeformerKind, Model, PhysicsIo, flags,
+};
 
 use super::caffw;
 use super::xmlw::{Tree, fmt_f};
@@ -174,6 +176,7 @@ fn material(
     tex: Option<&image::RgbaImage>,
     uvs: &[f32],
     px: &[f32],
+    canvas: (u32, u32),
 ) -> Result<Material, ImportError> {
     let Some(tex) = tex else { return Err(err("a mesh points at a missing texture")) };
     let (tw, th) = (tex.width() as f32, tex.height() as f32);
@@ -190,10 +193,14 @@ fn material(
     if !(lo_x.is_finite() && lo_y.is_finite() && hi_x.is_finite() && hi_y.is_finite()) {
         return Err(err("a mesh has no finite points"));
     }
-    let left = (lo_x.floor() as i32).saturating_sub(1);
-    let top = (lo_y.floor() as i32).saturating_sub(1);
-    let right = (hi_x.ceil() as i32).saturating_add(1);
-    let bottom = (hi_y.ceil() as i32).saturating_add(1);
+    // a pixel of margin for the bilinear edge, kept inside the canvas:
+    // Cubism's own import clips layers there, and so does the atlas
+    // packer below, which would otherwise move the art off its mesh
+    let (cw, ch) = (canvas.0.min(i32::MAX as u32) as i32, canvas.1.min(i32::MAX as u32) as i32);
+    let left = (lo_x.floor() as i32).saturating_sub(1).clamp(0, cw - 1);
+    let top = (lo_y.floor() as i32).saturating_sub(1).clamp(0, ch - 1);
+    let right = (hi_x.ceil() as i32).saturating_add(1).clamp(left + 1, cw);
+    let bottom = (hi_y.ceil() as i32).saturating_add(1).clamp(top + 1, ch);
     let (width, height) = ((right - left).max(1) as u32, (bottom - top).max(1) as u32);
     if (width as u64) * (height as u64) > 64 << 20 {
         return Err(err("a mesh spans more than 64 million pixels"));
@@ -428,7 +435,12 @@ impl W {
         self.t.i(c, "mipmapLevel", 64);
         self.t.b(c, "hasMargin", false);
         self.t.b(c, "isCleaned", false);
-        self.t.identity(c, "transformRawImageToCachedImage");
+        // the Editor keeps the cached copy padded to a multiple of 64 pixels
+        // per side and reads this affine to find the art inside it; written
+        // as identity, Model Image view draws every layer stretched by its
+        // padding fraction from its top-left corner
+        let pad = |d: u32| d as f32 / (d.div_ceil(64).max(1) * 64) as f32;
+        self.t.affine(c, "transformRawImageToCachedImage", [pad(w), 0.0, 0.0, 0.0, pad(h), 0.0]);
         self.t.push(list, c);
         self.t.i(m, "requiredMipmapLevel", 64);
         self.t.set(parent, "cachedImageManager", m);
@@ -846,7 +858,8 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
             return Err(err(format!("{}: no resting shape", m.id)));
         }
         let tex = pages.get(m.texture as usize).and_then(Option::as_ref);
-        materials.push(material(tex, &m.uvs, &px).map_err(|e| err(format!("{}: {e}", m.id)))?);
+        materials
+            .push(material(tex, &m.uvs, &px, (cw, ch)).map_err(|e| err(format!("{}: {e}", m.id)))?);
         points.push(px);
     }
     drop(pages);
@@ -900,7 +913,10 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         let right = g(&q.positions, 4) * pc.pixels_per_unit + pc.origin_x;
         let bottom = g(&q.positions, 5) * pc.pixels_per_unit + pc.origin_y;
         if (left - mat.left as f32).abs() > 0.51 || (top - mat.top as f32).abs() > 0.51 {
-            return Err(err(format!("{}: the packer moved its art", m.id)));
+            return Err(err(format!(
+                "{}: the packer moved its art ({left}, {top} vs {}, {}; {}x{})",
+                m.id, mat.left, mat.top, mat.width, mat.height
+            )));
         }
         let (ax, ay) = (g(&q.uvs, 0) * page, g(&q.uvs, 1) * page);
         let (aw, ah) = ((g(&q.uvs, 4) - g(&q.uvs, 0)) * page, (g(&q.uvs, 5) - g(&q.uvs, 1)) * page);
@@ -1846,8 +1862,14 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
     w.t.set(ms, "modelInfo", info);
     // export settings, as the Editor's dialog remembers them
     let opts = w.t.obj_with("hash_map", &[("keyType", "string".into())]);
+    // a model using a 5.3 blend or alpha mode targets Cubism 5.3: with a 5.0
+    // target the Editor flags the modes as unsupported and draws them plain
+    let needs_53 = model.art_meshes.iter().any(|m| {
+        let b = Blend::of(m.blend, m.flags);
+        b.color.code() > ColorBlend::MultiplyCompatible.code() || b.alpha != AlphaBlend::Over
+    });
     let ex = w.t.obj("CModelExportSettingDialogData");
-    w.t.enum_v(ex, "FormatVersion", "version", "VERSION_50");
+    w.t.enum_v(ex, "FormatVersion", "version", if needs_53 { "VERSION_53" } else { "VERSION_50" });
     for (k, v) in [
         ("exportInvisiblePart", false),
         ("exportSketchPart", false),
@@ -1899,8 +1921,9 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
     let guides = w.t.obj("CGuidesSetting");
     w.t.list(guides, "carray_list", "guidesModeling");
     w.t.set(ms, "guides", guides);
-    w.t.i(ms, "targetVersionNo", 5_000_000);
-    w.t.i(ms, "latestVersionOfLastModelerNo", 5_000_000);
+    let target = if needs_53 { 5_030_000 } else { 5_000_000 };
+    w.t.i(ms, "targetVersionNo", target);
+    w.t.i(ms, "latestVersionOfLastModelerNo", target);
     let brushes = w.t.obj("CArtPathBrushSetting");
     w.t.list(brushes, "carray_list", "brushes");
     w.t.set(ms, "artPathBrushesSetting", brushes);
@@ -1926,11 +1949,7 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
             shown.join("; ")
         )));
     }
-    files.list.push(caffw::File {
-        name: "main.xml".into(),
-        bytes: caffw::zip_one(xml.as_bytes())?,
-        main: true,
-    });
+    files.list.push(caffw::File { name: "main.xml".into(), bytes: xml.into_bytes(), main: true });
     let key = (seed >> 16) as u32 | 0x0101_0101;
     caffw::write(&files.list, key)
 }

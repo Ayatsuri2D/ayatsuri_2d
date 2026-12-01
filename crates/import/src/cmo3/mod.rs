@@ -294,6 +294,157 @@ mod tests {
     /// Bones go into a project baked, as rotation deformers, a warp and
     /// mesh keyforms, and the project poses as the bones did.
     #[test]
+    fn a_layer_on_the_canvas_edge_still_exports() {
+        // a layer filling the whole canvas, and one in the corner: the art
+        // crop used to grow a pixel past the canvas, the packer clipped it
+        // back, and the export refused with "the packer moved its art"
+        let fill = |w: u32, h: u32, col: [u8; 4]| {
+            let mut v = vec![0u8; (w * h * 4) as usize];
+            for px in v.chunks_mut(4) {
+                px.copy_from_slice(&col);
+            }
+            v
+        };
+        let layer = |name: &str, x, y, w, h, rgba| crate::layers::Layer {
+            name: name.into(),
+            groups: Vec::new(),
+            x,
+            y,
+            width: w,
+            height: h,
+            rgba,
+            visible: true,
+            opacity: 1.0,
+            clip_to_below: false,
+            blend: crate::layers::Blend::NORMAL,
+        };
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![
+                layer("back", 0, 0, 64, 48, fill(64, 48, [40, 40, 40, 255])),
+                layer("corner", 0, 0, 12, 12, fill(12, 12, [220, 30, 30, 255])),
+                layer("far", 52, 36, 12, 12, fill(12, 12, [30, 220, 30, 255])),
+            ],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "edges",
+            model: &imported.model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        })
+        .expect("edge layers export");
+        let back = from_cmo3(&bytes, "edges").unwrap();
+        assert_eq!(back.imported.model.art_meshes.len(), 3);
+        assert_eq!(back.within, (3, 3), "every mesh lands on its art: {:?}", back.off);
+    }
+
+    #[test]
+    fn a_project_keeps_warp_mode_part_names_and_deformer_parts() {
+        use ayatsuri_format::model::*;
+        let fill = |w: u32, h: u32| vec![200u8; (w * h * 4) as usize];
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                // a folder whose name starts with a space, as Cubism allows
+                groups: vec![" 10".into()],
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: fill(32, 24),
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        assert_eq!(imported.part_names, vec![" 10".to_string()]);
+        let c = model.canvas;
+        let unit = |px: f32, py: f32| {
+            ((px - c.origin_x) / c.pixels_per_unit, (py - c.origin_y) / c.pixels_per_unit)
+        };
+        let mut grid = Vec::new();
+        for r in 0..2 {
+            for col in 0..2 {
+                let (x, y) = unit(64.0 * col as f32, 48.0 * r as f32);
+                grid.extend([x, y]);
+            }
+        }
+        // a triangle-split warp, inside the folder, over the whole canvas
+        model.deformers.push(Deformer {
+            id: "Warp".into(),
+            parent_part: Some(0),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            kind: DeformerKind::Warp(WarpData {
+                rows: 1,
+                cols: 1,
+                quad: false,
+                opacities: vec![1.0],
+                positions: grid,
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "modes",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        })
+        .unwrap();
+        let back = from_cmo3(&bytes, "modes").unwrap();
+        let m = &back.imported.model;
+        assert_eq!(back.imported.part_names, vec![" 10".to_string()], "leading space survives");
+        let warp = m.deformers.iter().find(|d| d.id == "Warp").expect("the warp comes back");
+        assert_eq!(warp.parent_part, Some(0), "the deformer stays in its part");
+        match &warp.kind {
+            DeformerKind::Warp(w) => assert!(!w.quad, "isQuadTransform false is read"),
+            _ => panic!("not a warp"),
+        }
+        // a 5.0 project: no 5.3 blend, so the 5.0 target
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        assert!(xml.contains("targetVersionNo\">5000000<"));
+        // a 5.3 blend mode moves the target to 5.3
+        model.art_meshes[0].blend = Blend { color: ColorBlend::Darken, alpha: AlphaBlend::Over };
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "modes",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        assert!(xml.contains("targetVersionNo\">5030000<"), "5.3 blend needs the 5.3 target");
+        assert!(xml.contains("v=\"VERSION_53\""));
+    }
+
+    #[test]
     fn bones_go_into_a_project_baked() {
         use ayatsuri_format::model::*;
         let layer = |name: &str, x, y, rgba: [u8; 4]| crate::layers::Layer {
@@ -456,7 +607,7 @@ mod tests {
     fn strict(bytes: &[u8]) -> Vec<String> {
         let caff = caff::Caff::open(bytes).unwrap();
         let doc = xml::Doc::parse(&caff.main_xml().unwrap()).unwrap();
-        let names: Vec<&str> = caff.entries.iter().map(|e| e.name.as_str()).collect();
+        let names = caff.names();
         check::check(&doc, &check::Schema::builtin(), &names)
     }
 
@@ -493,7 +644,7 @@ mod tests {
             .replace("<b xs.n=\"culling\">", "<b xs.n=\"cullingX\">")
             .replacen("count=\"", "count=\"9", 1);
         let doc = xml::Doc::parse(damaged.as_bytes()).unwrap();
-        let names: Vec<&str> = caff.entries.iter().map(|e| e.name.as_str()).collect();
+        let names = caff.names();
         let problems = check::check(&doc, &check::Schema::builtin(), &names).join("\n");
         assert!(problems.contains("is missing its field culling"), "{problems}");
         assert!(problems.contains("refers to #999999, which is not defined"), "{problems}");

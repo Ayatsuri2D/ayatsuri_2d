@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.6.3 (2026-11-22)
+
+A bug-fix release for cmo3: projects exported for Cubism Editor had their
+layers shifted in the Model Image view and lost 5.3 blend modes, and
+models with a layer on the canvas edge could not be exported at all.
+Also PNG and JPEG import as layers and as guide images, updates without
+a GitHub key, and a hand-run macOS test build.
+
+### Added
+- **Import Image as Layer** (File menu): a PNG or JPEG joins the model as
+  one new mesh, centred on the canvas and clipped to it like a paint
+  layer. Opening a PNG or JPEG from the Open dialog, or dropping one on
+  the window, makes a new model with the picture as its canvas.
+- **Guide images** (File > Import Guide Image…): a PNG or JPEG laid under
+  the model, or over it, to draw and place parts against. Each has its
+  own place, scale, opacity and visibility in View > Guide Line > Guide
+  Images…, and they are saved with the project but never exported.
+
+### Changed
+- **Updates no longer need a GitHub key.** The repository is public again,
+  so the update check and the in-app update download go to GitHub without
+  one. The key field is gone from Settings > Updates, and a key saved by an
+  earlier version is deleted at start.
+
+### Fixed
+- **cmo3 projects using Cubism 5.3 blend modes** (Darken, Screen, Color
+  Dodge and the rest) were written with a Cubism 5.0 target, so the Editor
+  flagged "the selected target version does not support Blend mode" and
+  drew those meshes plain. A model using a 5.3 blend or alpha mode now
+  targets 5.3.
+- **cmo3 export: layers shifted in Cubism Editor's Model Image view** while
+  the Texture Atlas view was right. The cached copy of each layer is padded
+  to a multiple of 64 pixels and the project must say so; written as
+  identity, the Editor drew every layer stretched by its padding from its
+  top-left corner. The padding affine is now written.
+- **cmo3 import** read every warp deformer as bilinear, ignoring the
+  project's isQuadTransform; triangle-split warps now come in as such.
+  Deformers also keep the Parts folder they sit in, and a part or mesh
+  name that starts with a space keeps it.
+- **cmo3 export refused models with a layer on the canvas edge** ("the
+  packer moved its art"): the art crop grew a pixel past the canvas and
+  the atlas packer clipped it back. The crop now stays inside the canvas,
+  where Cubism's own import clips layers too.
+
 ## 0.6.2 (2026-11-14)
 
 Bones, behind Settings > Experimental > Bones: weighted bones with
