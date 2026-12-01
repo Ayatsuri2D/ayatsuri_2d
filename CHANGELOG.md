@@ -63,12 +63,16 @@
   offscreen part); raster and vector layer masks are multiplied into the
   layer's alpha, so a masked full-canvas fill no longer covers the whole
   model; 16 and 32-bit depth, zip compression, CMYK, indexed, duotone and
-  bitmap colour all open; a PSB says to save as PSD instead of a parse
-  error; nested folders written with `lsdk` keep their tree; blend modes
+  bitmap colour all open; nested folders written with `lsdk` keep their
+  tree; blend modes
   moc3 cannot carry (Difference, Subtract, Divide, Pin Light, Hard Mix,
   Darker and Lighter Color, Saturation, Luminosity, Dissolve) draw normal
   with a log line instead of silently. A clipped layer now clips only to a
-  base in its own folder, as Photoshop and Clip Studio do.
+  base in its own folder, as Photoshop and Clip Studio do. The reader is a
+  vendored copy of tinypsd (crates/import/vendor) extended with what the
+  published crate lacks: **PSB** (the large document format Clip Studio
+  writes past 30,000 pixels), **Lab colour** and the **Fill slider**
+  (`iOpa`), which multiplies into the layer's opacity.
 - **A mesh whose texture page is missing draws nothing** in the GPU
   renderer, as the CPU renderer always did, instead of a white stand-in
   that made a bad import look like a white sheet over the model.

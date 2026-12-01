@@ -10,9 +10,11 @@
 //   - raster and vector layer masks are multiplied into the layer's alpha,
 //     the way the Clip Studio importer bakes its masks;
 //   - 8, 16 and 32-bit depth, raw, RLE and zip compression and RGB, grey,
-//     CMYK, indexed, duotone and bitmap colour all arrive as 8-bit RGBA.
-// Fill opacity (Photoshop's second slider, `iOpa`) is not read by the
-// crate and is left at 100%.
+//     CMYK, Lab, indexed, duotone and bitmap colour all arrive as 8-bit
+//     RGBA, from a PSD or a PSB (large document);
+//   - fill opacity (Photoshop's second slider, `iOpa`) multiplies into the
+//     layer's opacity.
+// The crate is the vendored copy in `vendor/tinypsd` (see VENDORED.md).
 
 use crate::ImportError;
 use crate::layers::{Blend, Document, Folder, Layer};
@@ -50,14 +52,8 @@ fn read_inner(bytes: &[u8]) -> Result<Document, ImportError> {
         load_composite: false,
         max_pixels: MAX_LAYER_PIXELS,
     };
-    let psd = tinypsd::load(bytes, &options).map_err(|e| {
-        ImportError::Export(match e.code {
-            tinypsd::ErrorCode::UnsupportedVersion => {
-                "psd: this is a PSB (large document); save it as a PSD first".to_string()
-            }
-            _ => format!("psd: {e}"),
-        })
-    })?;
+    let psd =
+        tinypsd::load(bytes, &options).map_err(|e| ImportError::Export(format!("psd: {e}")))?;
     let (cw, ch) = (psd.width().max(0) as u32, psd.height().max(0) as u32);
 
     let mut layers = Vec::with_capacity(psd.layers.len());
@@ -137,7 +133,8 @@ fn pixel_layer(l: &tinypsd::Layer, groups: Vec<String>, hidden_by_folder: bool) 
         height: h,
         rgba,
         visible: l.visible && !hidden_by_folder,
-        opacity: l.opacity as f32 / 255.0,
+        // the Fill slider acts like a second opacity on a plain layer
+        opacity: l.opacity as f32 / 255.0 * l.fill_opacity as f32 / 255.0,
         clip_to_below: l.clipping,
         blend: blend_of(&l.blend_mode, &l.name, "layer"),
     }
@@ -317,7 +314,11 @@ mod tests {
         width: u32,
         height: u32,
         depth: u16,
-        layers: Vec<Vec<u8>>,
+        /// Version 2, the large document format: 8-byte lengths.
+        psb: bool,
+        /// The header's colour mode; 3 is RGB, 9 is Lab.
+        mode: u16,
+        layers: Vec<(Vec<u8>, Vec<u8>)>,
     }
 
     /// A test mask: its bounds (top, left, bottom, right), the default
@@ -335,6 +336,8 @@ mod tests {
         divider: Option<u32>,
         mask: Option<TestMask<'a>>,
         compression: u16,
+        /// The Fill slider, written as an `iOpa` block when given.
+        fill: Option<u8>,
     }
 
     impl Default for TestLayer<'_> {
@@ -350,6 +353,7 @@ mod tests {
                 divider: None,
                 mask: None,
                 compression: 0,
+                fill: None,
             }
         }
     }
@@ -358,8 +362,20 @@ mod tests {
         v.to_be_bytes()
     }
 
+    /// A section length: 8 bytes in a PSB, 4 in a PSD.
+    fn len_bytes(psb: bool, n: usize) -> Vec<u8> {
+        if psb { (n as u64).to_be_bytes().to_vec() } else { be32(n as u32).to_vec() }
+    }
+
     /// One channel's bytes at the builder's depth, encoded as asked.
-    fn channel(depth: u16, compression: u16, values: &[u8], w: usize, h: usize) -> Vec<u8> {
+    fn channel(
+        depth: u16,
+        psb: bool,
+        compression: u16,
+        values: &[u8],
+        w: usize,
+        h: usize,
+    ) -> Vec<u8> {
         let mut raw = Vec::new();
         for &v in values {
             match depth {
@@ -377,7 +393,11 @@ mod tests {
                 let rows: Vec<&[u8]> = raw.chunks(row.max(1)).collect();
                 assert_eq!(rows.len(), h);
                 for r in &rows {
-                    out.extend_from_slice(&((r.len() + 1) as u16).to_be_bytes());
+                    if psb {
+                        out.extend_from_slice(&((r.len() + 1) as u32).to_be_bytes());
+                    } else {
+                        out.extend_from_slice(&((r.len() + 1) as u16).to_be_bytes());
+                    }
                 }
                 for r in &rows {
                     out.push((r.len() - 1) as u8);
@@ -392,7 +412,7 @@ mod tests {
 
     impl Psd {
         fn new(width: u32, height: u32) -> Self {
-            Self { width, height, depth: 8, layers: Vec::new() }
+            Self { width, height, depth: 8, psb: false, mode: 3, layers: Vec::new() }
         }
 
         fn layer(mut self, l: TestLayer) -> Self {
@@ -403,11 +423,11 @@ mod tests {
                 assert_eq!(l.rgba.len(), w * h * 4);
                 for (id, c) in [(-1i16, 3usize), (0, 0), (1, 1), (2, 2)] {
                     let vals: Vec<u8> = l.rgba.chunks(4).map(|p| p[c]).collect();
-                    planes.push((id, channel(self.depth, l.compression, &vals, w, h)));
+                    planes.push((id, channel(self.depth, self.psb, l.compression, &vals, w, h)));
                 }
             } else {
                 for id in [-1i16, 0, 1, 2] {
-                    planes.push((id, channel(self.depth, 0, &[], 0, 0)));
+                    planes.push((id, channel(self.depth, self.psb, 0, &[], 0, 0)));
                 }
             }
             let mut mask_block = Vec::new();
@@ -415,7 +435,7 @@ mod tests {
                 let (mt, ml, mbm, mr) = mb;
                 let (mw, mh) = ((mr - ml) as usize, (mbm - mt) as usize);
                 assert_eq!(values.len(), mw * mh);
-                planes.push((-2, channel(self.depth, 0, values, mw, mh)));
+                planes.push((-2, channel(self.depth, self.psb, 0, values, mw, mh)));
                 for v in [mt, ml, mbm, mr] {
                     mask_block.extend_from_slice(&v.to_be_bytes());
                 }
@@ -431,7 +451,7 @@ mod tests {
             rec.extend_from_slice(&(planes.len() as u16).to_be_bytes());
             for (id, data) in &planes {
                 rec.extend_from_slice(&id.to_be_bytes());
-                rec.extend_from_slice(&be32(data.len() as u32));
+                rec.extend_from_slice(&len_bytes(self.psb, data.len()));
             }
             rec.extend_from_slice(b"8BIM");
             rec.extend_from_slice(l.blend);
@@ -457,32 +477,36 @@ mod tests {
                 extra.extend_from_slice(b"8BIM");
                 extra.extend_from_slice(l.blend);
             }
+            if let Some(fill) = l.fill {
+                extra.extend_from_slice(b"8BIMiOpa");
+                extra.extend_from_slice(&be32(4));
+                extra.extend_from_slice(&[fill, 0, 0, 0]);
+            }
             rec.extend_from_slice(&be32(extra.len() as u32));
             rec.extend_from_slice(&extra);
             let mut data = Vec::new();
             for (_, d) in &planes {
                 data.extend_from_slice(d);
             }
-            self.layers.push([rec, data].concat());
+            self.layers.push((rec, data));
             self
         }
 
         fn bytes(&self) -> Vec<u8> {
-            let mut out = b"8BPS\0\x01\0\0\0\0\0\0".to_vec();
+            let mut out = b"8BPS".to_vec();
+            out.extend_from_slice(&[0, if self.psb { 2 } else { 1 }]);
+            out.extend_from_slice(&[0; 6]);
             out.extend_from_slice(&[0, 3]); // channels
             out.extend_from_slice(&be32(self.height));
             out.extend_from_slice(&be32(self.width));
             out.extend_from_slice(&self.depth.to_be_bytes());
-            out.extend_from_slice(&[0, 3]); // RGB
+            out.extend_from_slice(&self.mode.to_be_bytes());
             out.extend_from_slice(&be32(0)); // colour mode data
             out.extend_from_slice(&be32(0)); // image resources
             // layer and mask info: records first, then every layer's data
             let mut records = Vec::new();
             let mut datas = Vec::new();
-            for l in &self.layers {
-                // each entry is rec ++ data; the record ends where the
-                // channel data starts, found by re-reading the lengths
-                let (rec, data) = split_layer(l);
+            for (rec, data) in &self.layers {
                 records.extend_from_slice(rec);
                 datas.extend_from_slice(data);
             }
@@ -492,9 +516,9 @@ mod tests {
             if info.len() % 2 == 1 {
                 info.push(0);
             }
-            let mut lmi = be32(info.len() as u32).to_vec();
+            let mut lmi = len_bytes(self.psb, info.len());
             lmi.extend_from_slice(&info);
-            out.extend_from_slice(&be32(lmi.len() as u32));
+            out.extend_from_slice(&len_bytes(self.psb, lmi.len()));
             out.extend_from_slice(&lmi);
             // merged image: raw, all zero
             out.extend_from_slice(&[0, 0]);
@@ -504,17 +528,6 @@ mod tests {
             ));
             out
         }
-    }
-
-    /// Where a built layer's record ends and its channel data begins.
-    fn split_layer(l: &[u8]) -> (&[u8], &[u8]) {
-        let n = u16::from_be_bytes([l[16], l[17]]) as usize;
-        let mut data_len = 0usize;
-        for i in 0..n {
-            let at = 18 + i * 6 + 2;
-            data_len += u32::from_be_bytes([l[at], l[at + 1], l[at + 2], l[at + 3]]) as usize;
-        }
-        l.split_at(l.len() - data_len)
     }
 
     const RED: [u8; 4] = [255, 0, 0, 255];
@@ -701,7 +714,72 @@ mod tests {
     }
 
     #[test]
-    fn unknown_blends_draw_normal_and_psb_is_refused_with_a_hint() {
+    fn a_psb_reads_like_a_psd_raw_and_rle() {
+        let px: Vec<u8> = (0..16u8).flat_map(|i| [i * 16, 255 - i * 16, 7, 200]).collect();
+        for compression in [0, 1] {
+            let mut psb = Psd::new(4, 4);
+            psb.psb = true;
+            let bytes = psb
+                .layer(TestLayer { name: "</Layer group>", divider: Some(3), ..Default::default() })
+                .layer(TestLayer {
+                    name: "pix",
+                    bounds: (0, 0, 4, 4),
+                    rgba: &px,
+                    compression,
+                    opacity: 100,
+                    ..Default::default()
+                })
+                .layer(TestLayer { name: "G", divider: Some(1), ..Default::default() })
+                .bytes();
+            let doc = read_psd(&bytes).unwrap_or_else(|e| panic!("compression {compression}: {e}"));
+            assert_eq!(doc.layers.len(), 1);
+            assert_eq!(doc.layers[0].rgba, px, "compression {compression}");
+            assert_eq!(doc.layers[0].groups, vec!["G".to_string()]);
+            assert!((doc.layers[0].opacity - 100.0 / 255.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn lab_colour_arrives_as_srgb() {
+        // L a b planes ride in the R G B slots of the builder: white, black
+        // and a strong red (L 54, a +81, b +70 in Photoshop's 8-bit coding)
+        let lab = [255u8, 128, 128, 255, 0, 128, 128, 255, 138, 209, 198, 255];
+        let mut psd = Psd::new(3, 1);
+        psd.mode = 9;
+        let bytes = psd
+            .layer(TestLayer {
+                name: "lab",
+                bounds: (0, 0, 1, 3),
+                rgba: &lab,
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&bytes).unwrap();
+        let px = &doc.layers[0].rgba;
+        assert!(px[0] >= 250 && px[1] >= 250 && px[2] >= 250, "white: {:?}", &px[..4]);
+        assert!(px[4] <= 5 && px[5] <= 5 && px[6] <= 5, "black: {:?}", &px[4..8]);
+        assert!(px[8] >= 220 && px[9] <= 40 && px[10] <= 40, "red: {:?}", &px[8..12]);
+    }
+
+    #[test]
+    fn fill_opacity_multiplies_into_the_layer_opacity() {
+        let red = solid(RED, 1);
+        let bytes = Psd::new(1, 1)
+            .layer(TestLayer {
+                name: "half fill",
+                bounds: (0, 0, 1, 1),
+                rgba: &red,
+                opacity: 255,
+                fill: Some(128),
+                ..Default::default()
+            })
+            .bytes();
+        let doc = read_psd(&bytes).unwrap();
+        assert!((doc.layers[0].opacity - 128.0 / 255.0).abs() < 1e-6, "{}", doc.layers[0].opacity);
+    }
+
+    #[test]
+    fn unknown_blends_draw_normal_and_junk_is_refused() {
         let red = solid(RED, 1);
         let psd = Psd::new(1, 1)
             .layer(TestLayer {
@@ -714,14 +792,6 @@ mod tests {
             .bytes();
         let doc = read_psd(&psd).unwrap();
         assert_eq!(doc.layers[0].blend, Blend::NORMAL);
-
-        let mut psb = psd.clone();
-        psb[5] = 2;
-        let err = match read_psd(&psb) {
-            Err(e) => e.to_string(),
-            Ok(_) => panic!("a PSB header was read as a PSD"),
-        };
-        assert!(err.contains("PSB"), "{err}");
         assert!(read_psd(b"not a psd at all").is_err());
     }
 }

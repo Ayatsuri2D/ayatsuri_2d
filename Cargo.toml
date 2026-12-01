@@ -5,7 +5,9 @@ default-members = ["crates/*", "apps/*", "xtask"]
 # The Godot 3 addon's vendored binding crate is a dependency, not a member:
 # it keeps its upstream lints and build script as they are (see
 # crates/godot3/VENDORED.md).
-exclude = ["crates/godot3/vendor/gdnative-sys"]
+# tinypsd is vendored with PSB, Lab and fill opacity added (see
+# crates/import/vendor/VENDORED.md); excluded so it keeps its own lints.
+exclude = ["crates/godot3/vendor/gdnative-sys", "crates/import/vendor/tinypsd"]
 
 [workspace.package]
 version = "0.6.3"

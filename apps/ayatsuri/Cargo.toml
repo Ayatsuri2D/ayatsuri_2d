@@ -16,7 +16,7 @@ ayatsuri-core = { workspace = true }
 ayatsuri-import = { workspace = true }
 ayatsuri-format = { workspace = true }
 openmoc3 = { workspace = true }
-tinypsd = "0.1"
+tinypsd = { path = "../../crates/import/vendor/tinypsd" }
 
 [dependencies]
 ayatsuri-editor = { workspace = true }
