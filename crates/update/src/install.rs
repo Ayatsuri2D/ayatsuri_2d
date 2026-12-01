@@ -122,10 +122,16 @@ fn in_any(path: &str, roots: &[String]) -> bool {
 
 /// The release file this kind of install updates from: how its name ends.
 fn wanted_suffix(install: &Install) -> Option<String> {
-    let arch = std::env::consts::ARCH;
+    // a compat build (older glibc, see packaging/linux/package.sh) stays on
+    // compat builds; the flavour is baked in by CI at build time
+    suffix_for(install, std::env::consts::ARCH, option_env!("AYATSURI_LINUX_FLAVOUR"))
+}
+
+fn suffix_for(install: &Install, arch: &str, flavour: Option<&str>) -> Option<String> {
+    let flavour = flavour.filter(|f| !f.is_empty()).map(|f| format!("-{f}")).unwrap_or_default();
     match install {
-        Install::Tarball { .. } => Some(format!("-linux-{arch}.tar.gz")),
-        Install::AppImage { .. } => Some(format!("-linux-{arch}.AppImage")),
+        Install::Tarball { .. } => Some(format!("-linux-{arch}{flavour}.tar.gz")),
+        Install::AppImage { .. } => Some(format!("-linux-{arch}{flavour}.AppImage")),
         Install::WindowsInstaller => Some("-windows-x64-setup.exe".to_string()),
         Install::Elsewhere { .. } => None,
     }
@@ -408,6 +414,24 @@ pub fn start_launcher() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A compat build looks for compat files and a regular one never does,
+    /// so neither install drifts onto the other's glibc.
+    #[test]
+    fn the_flavour_sits_before_the_extension() {
+        let app = Install::AppImage { file: PathBuf::from("/x/a.AppImage") };
+        assert_eq!(suffix_for(&app, "x86_64", None).unwrap(), "-linux-x86_64.AppImage");
+        assert_eq!(suffix_for(&app, "x86_64", Some("")).unwrap(), "-linux-x86_64.AppImage");
+        assert_eq!(
+            suffix_for(&app, "x86_64", Some("compat")).unwrap(),
+            "-linux-x86_64-compat.AppImage"
+        );
+        assert!(!"a-linux-x86_64-compat.AppImage".ends_with("-linux-x86_64.AppImage"));
+        assert_eq!(
+            suffix_for(&Install::WindowsInstaller, "x86_64", Some("compat")).unwrap(),
+            "-windows-x64-setup.exe"
+        );
+    }
 
     #[test]
     fn digests_come_from_the_named_line_only() {
