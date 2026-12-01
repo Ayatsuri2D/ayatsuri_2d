@@ -1,5 +1,6 @@
-// The tools an AI agent can call through the Ayatsuri API, served to the
-// `ayatsuri2d-mcp` bridge (crates/mcp) as MCP tools. Each is a name, a
+// The tools an AI agent can call through the Ayatsuri API (`Ayatsuri.ListTools`
+// and `Ayatsuri.CallTool`), served to agent bridges such as the separate
+// `ayatsuri2d-mcp` project as MCP tools. Each is a name, a
 // description and a JSON schema for its arguments, and runs on the editor
 // thread inside `api_frame`, so it sees the live session and every edit
 // is one undo step like the user's own. Only a client the user has
@@ -188,7 +189,7 @@ fn tools() -> Vec<Tool> {
     ]
 }
 
-/// The tool list as MCP's `tools/list` wants it.
+/// The tool list in the shape MCP's `tools/list` wants (name, description, inputSchema).
 pub(crate) fn catalogue() -> Value {
     Value::Array(
         tools()

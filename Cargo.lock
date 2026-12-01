@@ -350,14 +350,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ayatsuri2d-mcp"
-version = "0.6.3"
-dependencies = [
- "serde_json",
- "tungstenite",
-]
-
-[[package]]
 name = "base64"
 version = "0.23.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

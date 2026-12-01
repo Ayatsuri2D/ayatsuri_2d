@@ -13,10 +13,10 @@ use crate::dock::{self, DockAction, DockNode, PanelKind};
 use crate::point_edit;
 
 mod api_bar;
+pub(crate) mod api_tools;
 mod bone_palette;
 mod bones;
 mod deformer_dialog;
-pub(crate) mod mcp_tools;
 mod original;
 mod param_menu;
 mod physics_page;

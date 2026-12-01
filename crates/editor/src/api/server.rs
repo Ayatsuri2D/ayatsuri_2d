@@ -34,7 +34,7 @@ pub(crate) struct Traffic {
 /// More connections than any real setup needs; past this, new ones close.
 const MAX_CONNS: usize = 16;
 
-/// A tool call from an allowed client (the MCP bridge), run by the editor
+/// A tool call from an allowed client (an agent bridge such as ayatsuri2d-mcp), run by the editor
 /// on its next frame; the connection thread waits on `reply`.
 pub(crate) struct ToolCall {
     pub(crate) name: String,
