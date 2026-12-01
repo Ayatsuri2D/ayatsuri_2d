@@ -53,7 +53,7 @@
               ];
             };
 
-            # winit and wgpu open these at run time by name, so they go on
+            # winit, rfd and wgpu open these at run time by name, so they go on
             # the library path of the wrapped binaries; both display servers
             # are included and winit picks one when the app starts
             runtimeLibs = with pkgs; [
@@ -65,6 +65,7 @@
               libxrandr
               vulkan-loader
               libGL
+              dbus
             ];
 
             makeCommonArgs = pname: cargoExtraArgs: {
