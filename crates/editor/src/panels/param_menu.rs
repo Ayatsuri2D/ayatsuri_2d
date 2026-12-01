@@ -234,6 +234,10 @@ pub(super) fn name_menu(
     subject: Option<Moving>,
 ) -> Option<ParamCmd> {
     let mut out = None;
+    // Cubism's Select: every mesh and deformer keyed on this parameter
+    // becomes the selection, on the canvas and in the Deformer palette
+    item(ui, true, crate::i18n::tr("Select"), ParamCmd::Select(pi), &mut out);
+    ui.separator();
     item(ui, true, crate::i18n::tr("Edit Parameter…"), ParamCmd::Edit(pi), &mut out);
     item(ui, true, crate::i18n::tr("Create Parameter…"), ParamCmd::Create(None), &mut out);
     item(ui, true, crate::i18n::tr("Replicate parameters"), ParamCmd::Replicate(pi), &mut out);
@@ -827,20 +831,42 @@ impl EditorUi {
             ParamCmd::CopyFormAt(pi, k, other) => self.form_at(pi, k, other, false),
             ParamCmd::PasteFormAt(pi, k, other) => self.form_at(pi, k, other, true),
             ParamCmd::Select(pi) => {
+                // Cubism's Select: every object with keys on the parameter is
+                // picked at once, meshes in `multi_sel`, warps, rotation
+                // deformers and bones in `def_pick` (nested ones too; group
+                // moves take the outermost), so the canvas outlines them all
+                // and the Deformer palette highlights their rows. The last
+                // deformer is the selection so the pick counts (`def_group`);
+                // with no deformer the last mesh is, else a keyed part.
                 let Some(s) = &self.session else { return };
                 let objs = bound_on(s, pi);
-                log::info!("{} object(s) have keys on {}", objs.len(), label(s, pi));
-                let meshes: Vec<usize> = objs
-                    .iter()
-                    .filter_map(|t| if let Target::ArtMesh(i) = t { Some(*i) } else { None })
-                    .collect();
-                self.multi_sel = meshes.clone();
-                self.selected = match (meshes.last(), objs.first()) {
-                    (Some(&m), _) => Some(Sel::Mesh(m)),
-                    (None, Some(Target::Deformer(d))) => Some(Sel::Deformer(*d)),
-                    (None, Some(Target::Part(p))) => Some(Sel::Part(*p)),
+                let mut meshes = Vec::new();
+                let mut defs = Vec::new();
+                let mut part = None;
+                for t in &objs {
+                    match *t {
+                        Target::ArtMesh(i) => meshes.push(i),
+                        Target::Deformer(i) => defs.push(i),
+                        Target::Part(i) => part = part.or(Some(i)),
+                    }
+                }
+                log::info!(
+                    "{} mesh(es) and {} deformer(s) have keys on {}",
+                    meshes.len(),
+                    defs.len(),
+                    label(s, pi)
+                );
+                self.selected = match (defs.last(), meshes.last(), part) {
+                    (Some(&d), _, _) => Some(Sel::Deformer(d)),
+                    (None, Some(&m), _) => Some(Sel::Mesh(m)),
+                    (None, None, Some(p)) => Some(Sel::Part(p)),
                     _ => self.selected,
                 };
+                self.multi_sel = meshes;
+                self.def_pick = defs;
+                self.mesh_anchor = None;
+                self.def_anchor = None;
+                self.part_pick.clear();
             }
             ParamCmd::Reflect(pi) => {
                 // Cubism's Reflect: the key values turn around across the
