@@ -32,7 +32,7 @@ const RULES: &[(&str, &[&str], &str)] = &[
     // with its default features off: no paint or project parsers in it
     (
         "crates/capi",
-        &["openmoc3", "psd", "zip", "image", "quick-xml"],
+        &["openmoc3", "tinypsd", "zip", "image", "quick-xml"],
         "the ABI takes only the moc3 and JSON side of the import crate",
     ),
     // the Godot addon is Apache-2.0 over the ABI: nothing GPL, nothing from
@@ -44,7 +44,7 @@ const RULES: &[(&str, &[&str], &str)] = &[
             "ayatsuri-render",
             "ayatsuri-pen",
             "openmoc3",
-            "psd",
+            "tinypsd",
             "zip",
             "image",
             "quick-xml",
@@ -59,7 +59,7 @@ const RULES: &[(&str, &[&str], &str)] = &[
             "ayatsuri-render",
             "ayatsuri-pen",
             "openmoc3",
-            "psd",
+            "tinypsd",
             "zip",
             "image",
             "quick-xml",

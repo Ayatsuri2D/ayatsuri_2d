@@ -185,8 +185,8 @@ dependencies = [
  "image",
  "log",
  "openmoc3",
- "psd",
  "serde_json",
+ "tinypsd",
  "winresource",
 ]
 
@@ -289,11 +289,11 @@ dependencies = [
  "log",
  "miniz_oxide 0.9.1",
  "openmoc3",
- "psd",
  "quick-xml",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tinypsd",
  "zip",
 ]
 
@@ -3149,15 +3149,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
-name = "psd"
-version = "0.3.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a25f9b8cfffd65d911baf31a033239f7a0facb755faa2481575b70db5dc9195"
-dependencies = [
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "pulseaudio"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4061,6 +4052,12 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
+
+[[package]]
+name = "tinypsd"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64cfdcff37a9e382c6a4c1134e04a38ba710901d97ce00538d4480b97607b94f"
 
 [[package]]
 name = "tinystr"

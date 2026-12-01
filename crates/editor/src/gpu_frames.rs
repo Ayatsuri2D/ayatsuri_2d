@@ -169,6 +169,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mesh_without_a_texture_page_draws_nothing() {
+        let Some(mut f) = frames() else { return };
+        let mut m = Model {
+            canvas: Canvas { width: 8.0, height: 8.0, pixels_per_unit: 1.0, ..Canvas::default() },
+            ..Model::default()
+        };
+        let mut lost = quad("lost", 0.0, 8.0, None, 1.0);
+        lost.texture = 7;
+        m.art_meshes.push(lost);
+        let mut p = Puppet::new(m);
+        p.update();
+        let Some((_, _, px)) = f.draw(&p, 8, &[]) else { return };
+        // the page is past the list: transparent, never a white sheet
+        for x in [1, 4, 7] {
+            assert_eq!(alpha_at(&px, x), 0, "alpha at x {x}");
+        }
+    }
+
+    #[test]
     fn a_mesh_shows_only_its_own_art() {
         let Some(mut f) = frames() else { return };
         let mut m = Model {
