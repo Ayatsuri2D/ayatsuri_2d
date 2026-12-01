@@ -120,6 +120,11 @@ jobs:
 
   macos:
     name: macOS universal (dmg)
+    # GitHub's hosted macOS arm64 pool is short of capacity (December 2026:
+    # jobs sat 15 minutes and were cancelled unassigned, six times in a row).
+    # The jobs below that need this one run anyway when it fails and the
+    # draft goes out without the macOS files, with a warning; a release with
+    # all of them needs the job green.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -200,8 +205,10 @@ jobs:
   unity:
     name: Unity package
     # the SDK libraries for Windows, Linux, macOS, Android and iOS in one
-    # tarball for Unity's Package Manager
+    # tarball for Unity's Package Manager; packed from whichever SDKs were
+    # built when a macOS leg was cancelled (see the macos job)
     needs: [sdk]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -230,8 +237,10 @@ jobs:
     # the Godot 4 addon's GDExtension library and the Godot 3 addon's
     # GDNative library for Windows, Linux (x64 and ARM64) and macOS, each
     # zipped with its addon folder: ayatsuri2d-godot-<version>.zip and
-    # ayatsuri2d-godot3-<version>.zip
+    # ayatsuri2d-godot3-<version>.zip; packed from whichever SDKs were built
+    # when a macOS leg was cancelled (see the macos job)
     needs: [sdk]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -260,14 +269,33 @@ jobs:
   release:
     name: Draft pre-release
     needs: [linux, linux-compat, windows, macos, sdk, unity, godot]
+    # runs when a macOS job was cancelled for want of a runner (see the macos
+    # job); every other job must be green
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.linux-compat.result == 'success' && needs.windows.result == 'success' && needs.unity.result == 'success' && needs.godot.result == 'success' }}
     runs-on: ubuntu-latest
     environment: release-signing
     steps:
       - uses: actions/checkout@v4
+      - name: macOS files present?
+        env:
+          MACOS: ${{ needs.macos.result }}
+          SDK: ${{ needs.sdk.result }}
+        run: |
+          if [ "$MACOS" != success ] || [ "$SDK" != success ]; then
+            echo "::warning::a macOS job did not succeed (macos: $MACOS, sdk: $SDK): the draft lacks the dmg and the macOS and iOS SDKs, and the Unity package lacks their libraries. Rerun the failed jobs to add them."
+          fi
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Every non-macOS file present?
+        # the sdk job is one result for six legs: only its macOS legs may be
+        # missing here
+        run: |
+          cd dist
+          for want in '*-sdk-*-linux-x64.tar.gz' '*-sdk-*-linux-arm64.tar.gz' '*-sdk-*-windows-x64.zip' '*-sdk-*-android-arm64.tar.gz'; do
+            ls $want >/dev/null 2>&1 || { echo "::error::missing $want"; exit 1; }
+          done
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Release key
