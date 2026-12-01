@@ -49,6 +49,10 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **Nix: file dialogs open.** `rfd` loads `libdbus-1` at run time for the
+  portal dialog, and the wrapped binaries had no dbus on their library
+  path, so Open and Save did nothing. Fixed by @spoonypirate (#64) and
+  @Arzumify (#76). Fixes #63.
 - **The Brush Selection tool picked whole meshes, hidden ones included**, as
   the brush swept over them. A click now picks the mesh under the pointer the
   way the arrow tool does (Shift adds to the pick), and dragging paints weight
