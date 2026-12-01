@@ -5,6 +5,58 @@
 
 use super::*;
 
+/// What every layer of the view shares for one frame: where the canvas page
+/// sits on screen, the pointer's interaction with the view, and the painter.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    /// The view area, without the zoom strip.
+    view: Rect,
+    c: ayatsuri_format::model::Canvas,
+    /// Where canvas pixel (0, 0) lands on screen, and screen pixels per canvas pixel.
+    origin: Pos2,
+    scale: f32,
+    /// Mirror Edit's axis on screen, when it is on, and how close counts as on it.
+    mirror_x: Option<f32>,
+    mirror_tol: f32,
+    /// Space (or the middle button) held: the pointer pans instead of editing.
+    space: bool,
+    resp: &'a egui::Response,
+    vp: &'a egui::Painter,
+}
+
+impl Scene<'_> {
+    /// A model-space point on screen.
+    fn to_screen(self, x: f32, y: f32) -> Pos2 {
+        let px = self.c.origin_x + x * self.c.pixels_per_unit;
+        let py = self.c.origin_y + y * self.c.pixels_per_unit;
+        pos2(self.origin.x + px * self.scale, self.origin.y + py * self.scale)
+    }
+}
+
+/// One edit Mesh Edit asks for in a frame, applied after the handles drew.
+enum MeshOp {
+    Move(usize, usize, f32, f32),
+    /// Mesh Edit's move: the vertex slides over the art (new uv).
+    Slide(usize, usize, f32, f32, (f32, f32)),
+    /// Several points moved in one undo step (a point and its
+    /// mirror): each slides over the art when its uv is known.
+    SlideMany(usize, Vec<PointMove>),
+    Add(usize, usize, [f32; 3], Option<(f32, f32)>),
+    /// A point placed by weights on three others, optionally
+    /// closing a face onto an edge, with lines to `links`; `follow`
+    /// makes it the start of the next line.
+    AddFree(usize, [usize; 3], [f32; 3], Option<(u16, u16)>, Vec<u16>, bool),
+    /// The same, placed on the mesh as it was on entering Mesh Edit.
+    AddRef(usize, [usize; 3], [f32; 3], Option<(u16, u16)>, Vec<u16>, bool),
+    Connect(usize, u16, u16),
+    Cut(usize, u16, u16),
+    /// The cut tool's sweep: every edge and line it crossed.
+    CutMany(usize, Vec<(u16, u16)>),
+    EraseMany(usize, Vec<usize>),
+    Del(usize, usize),
+    Paste(usize, Vec<ayatsuri_core::edit::PastedPoint>, Vec<[usize; 3]>),
+}
+
 impl EditorUi {
     // ---- View ----------------------------------------------------------------
 
@@ -387,6 +439,8 @@ impl EditorUi {
             let py = c.origin_y + y * c.pixels_per_unit;
             pos2(origin.x + px * scale, origin.y + py * scale)
         };
+        let cx =
+            Scene { view, c, origin, scale, mirror_x, mirror_tol, space, resp: &resp, vp: &vp };
 
         if let Some(mi) = self.mesh_edit
             && ayatsuri_core::edit::art_path_of(s.puppet.model(), mi).is_some()
@@ -404,167 +458,8 @@ impl EditorUi {
         if self.mesh_edit.is_none() {
             s.drop_full_textures();
         }
-        // Mesh Edit's solo dims everything but the mesh being edited, in
-        // Solo's inactive color
-        let view_solo = match self.mesh_edit.filter(|_| self.mesh_solo) {
-            Some(mi) => Some(crate::gpu_view::Solo {
-                meshes: std::iter::once(mi).collect(),
-                tint: solo_tint(&self.prefs),
-            }),
-            None => solo_view(s, &self.prefs),
-        };
-        if self.gpu {
-            // keep offering the textures until the renderer has them
-            if s.gpu_pending.is_some() && s.gpu_uploaded.load(std::sync::atomic::Ordering::Acquire)
-            {
-                s.gpu_pending = None;
-                log::debug!("textures are on the GPU");
-            }
-            // which pages this frame draws, and whether the small proxy is too
-            // coarse for them at this zoom; residency decides what to load or drop
-            let ppp = ui.ctx().pixels_per_point();
-            let mut used: Vec<(usize, bool)> = Vec::new();
-            for d in s.puppet.drawables() {
-                if d.opacity <= 0.0 || d.indices.is_empty() {
-                    continue;
-                }
-                let page = d.texture as usize;
-                if used.iter().any(|(p, _)| *p == page) {
-                    continue;
-                }
-                let proxy_w = s.preview_tex.get(page).map_or(1, |t| t.width.max(1)) as f32;
-                let full_w = s.residency_page_width(page) as f32;
-                let need = scale * ppp * (full_w / proxy_w) > 1.0;
-                used.push((page, need));
-            }
-            let idle = ui.ctx().input(|i| {
-                let v = i.viewport();
-                v.minimized == Some(true) || v.focused == Some(false)
-            });
-            let budget_mb = match self.prefs.texture_budget_mb {
-                0 => 512,
-                mb => mb,
-            };
-            // the Settings budget rules, except after an out-of-memory, when the
-            // halved budget stands until the model is reopened
-            let pref_budget = budget_mb as usize * (1 << 20);
-            s.residency.budget = if s.residency.oom_count == 0 {
-                pref_budget
-            } else {
-                s.residency.budget.min(pref_budget)
-            };
-            if crate::gpu_out_of_memory() {
-                let gone = s.residency.on_out_of_memory();
-                s.gpu_drop.extend(gone);
-                crate::gpu_memory_ok();
-                log::warn!(
-                    "video memory ran out; full texture pages dropped and the budget is now {} MB",
-                    s.residency.budget >> 20
-                );
-            }
-            let plan = s.residency.tick(&used, idle, &s.texture_pngs);
-            if let Some((i, data)) = plan.upload {
-                let mut pages = s.gpu_pages.take().map(|p| (*p).clone()).unwrap_or_default();
-                pages.retain(|(k, _)| *k != i);
-                pages.push((i, data));
-                s.gpu_pages = Some(std::sync::Arc::new(pages));
-                s.gpu_pages_uploaded.store(false, std::sync::atomic::Ordering::Release);
-            }
-            s.gpu_drop.extend(plan.drop);
-            // nothing else wakes an idle editor: come back when the full
-            // pages are due to go
-            if let Some(wait) = s.residency.idle_wake() {
-                ui.ctx().request_repaint_after(wait);
-            }
-            if s.residency.oom_count > 0 {
-                let note = crate::i18n::tr(
-                    "Video memory ran out: textures beyond the budget draw at lower detail. Close other models or windows to give it back.",
-                );
-                let at = view.left_top() + vec2(12.0, 12.0);
-                let galley = vp.layout(
-                    note.to_string(),
-                    FontId::proportional(13.0),
-                    Color32::WHITE,
-                    view.width() - 48.0,
-                );
-                let back = Rect::from_min_size(at, galley.size() + vec2(16.0, 10.0));
-                vp.rect_filled(back, 6.0, theme::pal().rotation_red.gamma_multiply(0.9));
-                vp.galley(at + vec2(8.0, 5.0), galley, Color32::WHITE);
-            }
-            if s.gpu_pages.is_some()
-                && s.gpu_pages_uploaded.load(std::sync::atomic::Ordering::Acquire)
-            {
-                s.gpu_pages = None;
-            }
-            let cb = crate::gpu_view::callback(
-                view,
-                &s.puppet,
-                s.gpu_pending.clone(),
-                s.gpu_uploaded.clone(),
-                s.gpu_pages.clone(),
-                s.gpu_pages_uploaded.clone(),
-                None,
-                pos2(origin.x, origin.y),
-                scale,
-                ui.ctx().pixels_per_point(),
-                view_solo.as_ref(),
-                // the atlas view leaves the art unclipped, as exported
-                &if self.atlas_view { Vec::new() } else { s.art_boxes() },
-                // Mesh Edit draws the mesh's art frozen above the scrim; the
-                // live one under it would show every edit re-cutting it
-                self.mesh_edit,
-            );
-            vp.add(cb);
-        } else {
-            // Solo: the others first behind the inactive color, then the
-            // soloed meshes in front as they are
-            let solo = view_solo;
-            let draws: Vec<_> = s.puppet.drawables().collect();
-            let soloed = |mi: usize| solo.as_ref().is_some_and(|v| v.meshes.contains(&mi));
-            let order = draws
-                .iter()
-                .filter(|d| !soloed(d.mesh))
-                .map(|d| (d, false))
-                .chain(draws.iter().filter(|d| soloed(d.mesh)).map(|d| (d, true)));
-            for (d, front) in order {
-                if d.opacity <= 0.0 || d.indices.is_empty() || self.mesh_edit == Some(d.mesh) {
-                    continue;
-                }
-                let texture = s.textures.get(d.texture as usize).and_then(|t| t.as_ref());
-                let k = match (&solo, front) {
-                    (Some(v), false) => v.tint,
-                    _ => [1.0; 4],
-                };
-                let a = d.opacity * k[3];
-                let tint = Color32::from_rgba_premultiplied(
-                    (k[0] * a * 255.0) as u8,
-                    (k[1] * a * 255.0) as u8,
-                    (k[2] * a * 255.0) as u8,
-                    (a * 255.0) as u8,
-                );
-                let mut mesh = match texture {
-                    Some(t) => egui::Mesh::with_texture(t.id()),
-                    None => egui::Mesh::default(),
-                };
-                mesh.vertices.reserve(d.positions.len() / 2);
-                let (pairs, _) = d.positions.as_chunks::<2>();
-                let (uv_pairs, _) = d.uvs.as_chunks::<2>();
-                let mut uvs = uv_pairs.iter();
-                for &[x, y] in pairs {
-                    let uv = match (texture, uvs.next()) {
-                        (Some(_), Some(&[u, v])) => pos2(u, v),
-                        _ => egui::epaint::WHITE_UV,
-                    };
-                    mesh.vertices.push(egui::epaint::Vertex {
-                        pos: to_screen(x, y),
-                        uv,
-                        color: tint,
-                    });
-                }
-                mesh.indices.extend(d.indices.iter().map(|&i| i as u32));
-                add_mesh_shape(&vp, mesh);
-            }
-        }
+        self.draw_model(ui, &cx);
+        let Some(s) = &mut self.session else { return };
 
         if self.show_guide_images {
             paint_guide_images(ui, &vp, s, pos2(origin.x, origin.y), scale, true);
@@ -747,6 +642,694 @@ impl EditorUi {
                 self.pick_pages.clear();
             }
         }
+        let bone_click = self.bones_layer(ui, &cx, eyedropping);
+        self.arrow_picks(ui, &cx, eyedropping, bone_click);
+        let Some(s) = &mut self.session else { return };
+
+        // picking clipping masks: say so on the canvas, Esc or another tool ends it
+        if let Some(mask) = self.clip_with {
+            let gone = s.puppet.model().art_meshes.get(mask).is_none();
+            if gone
+                || self.tool != Tool::Arrow
+                || self.mesh_edit.is_some()
+                || ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                self.clip_with = None;
+            } else {
+                let text = crate::i18n::trf(
+                    "Click the meshes {mask} should clip  ·  Alt+click clips inverted  ·  click again to take it off  ·  Esc to finish",
+                    &[("mask", &s.mesh_name(mask))],
+                );
+                let at = content.center_top() + vec2(0.0, 14.0);
+                let galley = vp.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
+                let bg =
+                    Rect::from_center_size(at + vec2(0.0, galley.size().y / 2.0), galley.size())
+                        .expand2(vec2(10.0, 5.0));
+                vp.rect_filled(bg, 4.0, theme::pal().accent.gamma_multiply(0.9));
+                vp.galley(bg.min + vec2(10.0, 5.0), galley, Color32::WHITE);
+                for (mi, m) in s.puppet.model().art_meshes.iter().enumerate() {
+                    if !m.masks.contains(&(mask as u32)) {
+                        continue;
+                    }
+                    let Some(g) = s.puppet.mesh_geometry(mi) else { continue };
+                    let (pos, _) = g.positions.as_chunks::<2>();
+                    let stroke = Stroke::new(1.0, theme::pal().accent);
+                    for t in g.indices.as_chunks::<3>().0 {
+                        let (Some(a), Some(b), Some(c2)) = (
+                            pos.get(t[0] as usize),
+                            pos.get(t[1] as usize),
+                            pos.get(t[2] as usize),
+                        ) else {
+                            continue;
+                        };
+                        let (a, b, c2) =
+                            (to_screen(a[0], a[1]), to_screen(b[0], b[1]), to_screen(c2[0], c2[1]));
+                        vp.line_segment([a, b], stroke);
+                        vp.line_segment([b, c2], stroke);
+                        vp.line_segment([c2, a], stroke);
+                    }
+                }
+            }
+        }
+        if let Some(target) = self.clip_pick {
+            let gone = s.puppet.model().art_meshes.get(target).is_none();
+            if gone
+                || self.tool != Tool::Arrow
+                || self.mesh_edit.is_some()
+                || ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                self.clip_pick = None;
+            } else {
+                let text = crate::i18n::trf(
+                    "Click the mesh that clips {mesh}  ·  Shift+click for more  ·  Esc to finish",
+                    &[("mesh", &s.mesh_name(target))],
+                );
+                let at = content.center_top() + vec2(0.0, 14.0);
+                let galley = vp.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
+                let bg =
+                    Rect::from_center_size(at + vec2(0.0, galley.size().y / 2.0), galley.size())
+                        .expand2(vec2(10.0, 5.0));
+                vp.rect_filled(bg, 4.0, theme::pal().accent.gamma_multiply(0.9));
+                vp.galley(bg.min + vec2(10.0, 5.0), galley, Color32::WHITE);
+            }
+        }
+
+        // the Edit Mesh tool: clicking a mesh jumps straight into edit mode,
+        // on the selected mesh when it is drawn there, else on the front one
+        // drawn there; a click where nothing is drawn does nothing
+        if self.tool == Tool::MeshManual
+            && !space
+            && self.mesh_edit.is_none()
+            && resp.clicked()
+            && let Some(ptr) = resp.interact_pointer_pos()
+        {
+            let ux = ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit;
+            let uy = ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit;
+            let hits =
+                hits_visible(s, &mut self.pick_alpha, ux, uy, &|m| self.mesh_locked.contains(&m));
+            let cur = match self.selected {
+                Some(Sel::Mesh(m)) if hits.contains(&m) => Some(m),
+                _ => None,
+            };
+            if let Some(mi) = cur.or(hits.first().copied()) {
+                self.selected = Some(Sel::Mesh(mi));
+                self.mesh_edit = Some(mi);
+                self.mesh_edit_also = mesh_pick_others(&self.multi_sel, mi);
+                self.mesh_drag = None;
+                self.mesh_snapshot = Some(s.puppet.model().clone());
+            } else {
+                set_notice(&mut self.notice, crate::i18n::tr("Click an art mesh to edit it."));
+            }
+        }
+
+        // creation tools: a click places the deformer around the selection
+        if matches!(self.tool, Tool::WarpCreate | Tool::RotationCreate)
+            && !space
+            && self.mesh_edit.is_none()
+            && resp.clicked()
+            && let Some(ptr) = resp.interact_pointer_pos()
+        {
+            let ux = ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit;
+            let uy = ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit;
+            // nothing selected: the deformer holds the mesh under the click,
+            // instead of quietly coming out empty and moving nothing
+            // (the selection read by hand: the session is borrowed here)
+            let nothing = self.multi_sel.is_empty()
+                && !matches!(self.selected, Some(Sel::Mesh(_)) | Some(Sel::Deformer(_)));
+            if nothing
+                && let Some(mi) =
+                    hit_visible(s, &mut self.pick_alpha, ux, uy, &|m| self.mesh_locked.contains(&m))
+            {
+                self.selected = Some(Sel::Mesh(mi));
+                self.multi_sel = vec![mi];
+            }
+            self.pending_create = Some((self.tool == Tool::WarpCreate, Some((ux, uy))));
+        }
+
+        // the lasso: draw the freehand outline while dragging, select the
+        // front-most mesh caught inside on release
+        // with a mesh or warp selected the lasso picks its points instead (the
+        // point tool handles that); otherwise it selects whole meshes
+        let lasso_points = match self.selected {
+            Some(Sel::Mesh(_)) => true,
+            Some(Sel::Deformer(d)) => s.puppet.warp_grid(d).is_some(),
+            _ => false,
+        };
+        if self.tool == Tool::Lasso && !space && self.mesh_edit.is_none() && lasso_points {
+            // a click off the object's points and box lets go of it, so the
+            // next lasso selects meshes again
+            if resp.clicked() && !self.pts.hot && self.pts.picked.is_empty() {
+                self.selected = None;
+                self.multi_sel.clear();
+            }
+        }
+        if self.tool == Tool::Lasso && !space && self.mesh_edit.is_none() && !lasso_points {
+            if resp.drag_started() {
+                self.lasso.clear();
+            }
+            if resp.dragged()
+                && let Some(ptr) = resp.interact_pointer_pos()
+                && self.lasso.last().is_none_or(|l| l.distance(ptr) > 2.0)
+            {
+                self.lasso.push(ptr);
+            }
+            if self.lasso.len() > 1 {
+                vp.add(egui::Shape::line(
+                    self.lasso.clone(),
+                    Stroke::new(1.0, theme::pal().accent),
+                ));
+                if let (Some(&first), Some(&last)) = (self.lasso.first(), self.lasso.last()) {
+                    vp.add(egui::Shape::dashed_line(
+                        &[last, first],
+                        Stroke::new(1.0, theme::pal().accent),
+                        4.0,
+                        3.0,
+                    ));
+                }
+            }
+            if resp.drag_stopped() {
+                let mut caught_all: Vec<usize> = Vec::new();
+                if self.lasso.len() > 2 {
+                    let order: Vec<_> = s.puppet.drawables().map(|d| d.mesh).collect();
+                    for &mi in &order {
+                        if !mesh_pickable(s, mi) || self.mesh_locked.contains(&mi) {
+                            continue;
+                        }
+                        let Some(g) = s.puppet.mesh_geometry(mi) else { continue };
+                        let (pos, _) = g.positions.as_chunks::<2>();
+                        let caught = pos.iter().any(|xy| {
+                            point_edit::point_in_polygon(to_screen(xy[0], xy[1]), &self.lasso)
+                        });
+                        if caught {
+                            caught_all.push(mi);
+                        }
+                    }
+                }
+                // the front-most is primary; the rest stay selected with it
+                self.selected = caught_all.last().copied().map(Sel::Mesh);
+                self.multi_sel = caught_all;
+                if self.multi_sel.len() > 1 {
+                    log::info!("lasso selected {} meshes", self.multi_sel.len());
+                }
+                self.lasso.clear();
+            } else if resp.clicked() {
+                self.selected = None;
+                self.multi_sel.clear();
+            }
+        }
+
+        // the lasso's extra picks get a lighter wireframe
+        for &mi in &self.multi_sel {
+            if self.selected == Some(Sel::Mesh(mi)) {
+                continue;
+            }
+            if let Some(g) = s.puppet.mesh_geometry(mi) {
+                let stroke = Stroke::new(1.0, theme::pal().accent.gamma_multiply(0.5));
+                let (pos, _) = g.positions.as_chunks::<2>();
+                let (tris, _) = g.indices.as_chunks::<3>();
+                for &[a, b, cx] in tris {
+                    let (Some(p0), Some(p1), Some(p2)) =
+                        (pos.get(a as usize), pos.get(b as usize), pos.get(cx as usize))
+                    else {
+                        continue;
+                    };
+                    vp.line_segment([to_screen(p0[0], p0[1]), to_screen(p1[0], p1[1])], stroke);
+                    vp.line_segment([to_screen(p1[0], p1[1]), to_screen(p2[0], p2[1])], stroke);
+                    vp.line_segment([to_screen(p2[0], p2[1]), to_screen(p0[0], p0[1])], stroke);
+                }
+            }
+        }
+
+        self.selection_overlays(ui, &cx);
+        let Some(s) = &mut self.session else { return };
+
+        if self.tool != Tool::DeformBrush
+            && let Some(st) = self.dbrush.take()
+        {
+            for (live, _, _) in &st.parts {
+                live.restore(&mut s.puppet);
+            }
+            s.dirty = true;
+        }
+        self.deform_brush_tool(ui, &cx);
+
+        self.brush_select_tool(ui, &cx);
+
+        self.deform_path_tool(ui, &cx);
+
+        self.art_path_tool(ui, &cx);
+
+        let (mesh_op, mesh_switched) = self.mesh_edit_layer(ui, &cx);
+        self.apply_mesh_op(ui, &cx, mesh_op, mesh_switched);
+
+        self.glue_layer(ui, &cx);
+        let Some(s) = &mut self.session else { return };
+
+        if let Some(cmd) = self.pending_guide.take() {
+            let px = |p: Pos2| ((p.x - origin.x) / scale, (p.y - origin.y) / scale);
+            let mut lines: Vec<(bool, f32)> = Vec::new();
+            match cmd {
+                GuideCmd::Mouse(_, p) if !view.contains(p) => {}
+                GuideCmd::At(which, p) | GuideCmd::Mouse(which, p) => {
+                    let (x, y) = px(p);
+                    if which != Some(false) {
+                        lines.push((true, x));
+                    }
+                    if which != Some(true) {
+                        lines.push((false, y));
+                    }
+                }
+                GuideCmd::Center => {
+                    lines.push((true, cw / 2.0));
+                    lines.push((false, ch / 2.0));
+                }
+                GuideCmd::AtVertex => {
+                    let at = |pos: &[f32], v: usize| {
+                        let x = pos.get(v * 2).copied()?;
+                        let y = pos.get(v * 2 + 1).copied()?;
+                        Some((
+                            x * c.pixels_per_unit + c.origin_x,
+                            y * c.pixels_per_unit + c.origin_y,
+                        ))
+                    };
+                    let first = self.pts.picked.iter().next().copied();
+                    let found = match (self.pts.owner, first) {
+                        (Some((1, mi)), Some(v)) => {
+                            s.puppet.mesh_geometry(mi).and_then(|g| at(g.positions, v))
+                        }
+                        (Some((2, di)), Some(v)) => {
+                            s.puppet.warp_grid(di).and_then(|(g, _, _)| at(g, v))
+                        }
+                        _ => None,
+                    };
+                    match found {
+                        Some((x, y)) => {
+                            lines.push((true, x));
+                            lines.push((false, y));
+                        }
+                        None => log::info!("pick a vertex first (click a point of a mesh or warp)"),
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                log::info!("{} guide line(s) added", lines.len());
+            }
+            for (vertical, at) in lines {
+                s.guides.push(ayatsuri_format::GuideLine::new(vertical, at.round()));
+                s.modified = true;
+            }
+            self.show_guides = true;
+        }
+        self.guide_rulers(ui, &cx);
+        let Some(s) = &mut self.session else { return };
+        if self.show_guide_settings {
+            let mut open = true;
+            crate::windows::Dialog::new(crate::i18n::tr("Guide Line Settings"))
+                .open(&mut open)
+                .resizable(vec2(460.0, 380.0), vec2(380.0, 240.0))
+                .show(ui.ctx(), |ui| {
+                    let mut changed = false;
+                    let mut remove = None;
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::tr("New Guide Line")).clicked() {
+                            s.guides
+                                .push(ayatsuri_format::GuideLine::new(false, (ch / 2.0).round()));
+                            changed = true;
+                        }
+                        ui.separator();
+                        ui.label(crate::i18n::tr("Change color of all guide lines"));
+                        let mut all = s
+                            .guides
+                            .first()
+                            .map_or(ayatsuri_format::GuideLine::DEFAULT_COLOR, |g| g.color);
+                        if ui.color_edit_button_srgba_unmultiplied(&mut all).changed() {
+                            for g in &mut s.guides {
+                                g.color = all;
+                            }
+                            changed = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        egui::Grid::new("guide-lines").striped(true).show(ui, |ui| {
+                            for h in ["No.", "Type", "Position", "Color", "Memo", ""] {
+                                ui.weak(crate::i18n::tr(h));
+                            }
+                            ui.end_row();
+                            for (i, g) in s.guides.iter_mut().enumerate() {
+                                ui.label((i + 1).to_string());
+                                egui::ComboBox::from_id_salt(("guide-type", i))
+                                    .selected_text(if g.vertical {
+                                        crate::i18n::tr("Vertical")
+                                    } else {
+                                        crate::i18n::tr("Horizontal")
+                                    })
+                                    .show_ui(ui, |ui| {
+                                        changed |= ui
+                                            .selectable_value(
+                                                &mut g.vertical,
+                                                false,
+                                                crate::i18n::tr("Horizontal"),
+                                            )
+                                            .changed();
+                                        changed |= ui
+                                            .selectable_value(
+                                                &mut g.vertical,
+                                                true,
+                                                crate::i18n::tr("Vertical"),
+                                            )
+                                            .changed();
+                                    });
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut g.at).speed(1.0).suffix(" px"))
+                                    .changed();
+                                changed |=
+                                    ui.color_edit_button_srgba_unmultiplied(&mut g.color).changed();
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut g.memo)
+                                            .desired_width(140.0),
+                                    )
+                                    .changed();
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text(crate::i18n::tr("Delete"))
+                                    .clicked()
+                                {
+                                    remove = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if let Some(i) = remove {
+                        s.guides.remove(i);
+                        changed = true;
+                    }
+                    if changed {
+                        s.modified = true;
+                    }
+                });
+            self.show_guide_settings = open;
+        }
+        if self.show_guide_image_settings {
+            let mut open = true;
+            crate::windows::Dialog::new(crate::i18n::tr("Guide Images"))
+                .open(&mut open)
+                .resizable(vec2(640.0, 340.0), vec2(460.0, 200.0))
+                .show(ui.ctx(), |ui| {
+                    let mut changed = false;
+                    let mut remove = None;
+                    ui.weak(crate::i18n::tr(
+                        "Guide images are saved with the project and never exported.",
+                    ));
+                    ui.add_space(4.0);
+                    if s.guide_images.is_empty() {
+                        ui.label(crate::i18n::tr(
+                            "No guide images yet: File > Import Guide Image… adds one.",
+                        ));
+                    }
+                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                        egui::Grid::new("guide-images").striped(true).show(ui, |ui| {
+                            for h in
+                                ["", "Name", "X", "Y", "Scale", "Opacity", "Above the model", ""]
+                            {
+                                ui.weak(crate::i18n::tr(h));
+                            }
+                            ui.end_row();
+                            for (i, g) in s.guide_images.iter_mut().enumerate() {
+                                changed |= ui.checkbox(&mut g.visible, "").changed();
+                                changed |= ui
+                                    .add(
+                                        egui::TextEdit::singleline(&mut g.name)
+                                            .desired_width(140.0),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut g.x).speed(1.0).suffix(" px"))
+                                    .changed();
+                                changed |= ui
+                                    .add(egui::DragValue::new(&mut g.y).speed(1.0).suffix(" px"))
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::DragValue::new(&mut g.scale)
+                                            .speed(0.01)
+                                            .range(0.01..=100.0)
+                                            .fixed_decimals(2),
+                                    )
+                                    .changed();
+                                changed |= ui
+                                    .add(
+                                        egui::Slider::new(&mut g.opacity, 0.0..=1.0)
+                                            .show_value(false),
+                                    )
+                                    .changed();
+                                changed |= ui.checkbox(&mut g.above, "").changed();
+                                if ui
+                                    .small_button("×")
+                                    .on_hover_text(crate::i18n::tr("Delete"))
+                                    .clicked()
+                                {
+                                    remove = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                    });
+                    if let Some(i) = remove {
+                        s.guide_images.remove(i);
+                        if i < s.guide_textures.len() {
+                            s.guide_textures.remove(i);
+                        }
+                        changed = true;
+                    }
+                    if changed {
+                        s.modified = true;
+                    }
+                });
+            self.show_guide_image_settings = open;
+        }
+
+        if self.tdeform.is_some() {
+            let xf = temp_deform::ViewXf {
+                origin,
+                scale,
+                cx: c.origin_x,
+                cy: c.origin_y,
+                ppu: c.pixels_per_unit,
+            };
+            self.temp_deform_canvas(ui, &resp, view, xf, space);
+        }
+
+        // zoom strip
+        let strip = Rect::from_min_max(pos2(content.min.x, view.max.y), content.max);
+        painter.rect_filled(strip, 0.0, theme::pal().chrome);
+        painter.line_segment(
+            [strip.left_top(), strip.right_top()],
+            Stroke::new(1.0, theme::pal().border),
+        );
+        let mut sb = ui.new_child(UiBuilder::new().max_rect(strip.shrink2(vec2(8.0, 2.0))));
+        sb.horizontal_centered(|ui| {
+            ui.label(egui::RichText::new(format!("{:.1} %", scale * 100.0)).size(11.0));
+            if ui.small_button("−").clicked() {
+                self.view_zoom = (self.view_zoom / 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+            if ui.small_button("+").clicked() {
+                self.view_zoom = (self.view_zoom * 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
+            }
+            if ui.small_button("1:1").clicked() {
+                self.view_zoom = 1.0 / fit;
+                self.view_pan = Vec2::ZERO;
+            }
+            if ui.small_button(crate::i18n::tr("Fit")).clicked() {
+                self.view_zoom = 1.0;
+                self.view_pan = Vec2::ZERO;
+            }
+        });
+        // a window over the canvas (Settings, say) keeps its own cursor:
+        // tool cursors are only for the canvas itself
+        if !resp.hovered() && !resp.dragged() {
+            ui.ctx().set_cursor_icon(cursor_before);
+        }
+    }
+
+    /// The model itself: through the GPU renderer when there is one, else the CPU fallback, with Solo and Mesh Edit dimming.
+    fn draw_model(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { view, origin, scale, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
+        // Mesh Edit's solo dims everything but the mesh being edited, in
+        // Solo's inactive color
+        let view_solo = match self.mesh_edit.filter(|_| self.mesh_solo) {
+            Some(mi) => Some(crate::gpu_view::Solo {
+                meshes: std::iter::once(mi).collect(),
+                tint: solo_tint(&self.prefs),
+            }),
+            None => solo_view(s, &self.prefs),
+        };
+        if self.gpu {
+            // keep offering the textures until the renderer has them
+            if s.gpu_pending.is_some() && s.gpu_uploaded.load(std::sync::atomic::Ordering::Acquire)
+            {
+                s.gpu_pending = None;
+                log::debug!("textures are on the GPU");
+            }
+            // which pages this frame draws, and whether the small proxy is too
+            // coarse for them at this zoom; residency decides what to load or drop
+            let ppp = ui.ctx().pixels_per_point();
+            let mut used: Vec<(usize, bool)> = Vec::new();
+            for d in s.puppet.drawables() {
+                if d.opacity <= 0.0 || d.indices.is_empty() {
+                    continue;
+                }
+                let page = d.texture as usize;
+                if used.iter().any(|(p, _)| *p == page) {
+                    continue;
+                }
+                let proxy_w = s.preview_tex.get(page).map_or(1, |t| t.width.max(1)) as f32;
+                let full_w = s.residency_page_width(page) as f32;
+                let need = scale * ppp * (full_w / proxy_w) > 1.0;
+                used.push((page, need));
+            }
+            let idle = ui.ctx().input(|i| {
+                let v = i.viewport();
+                v.minimized == Some(true) || v.focused == Some(false)
+            });
+            let budget_mb = match self.prefs.texture_budget_mb {
+                0 => 512,
+                mb => mb,
+            };
+            // the Settings budget rules, except after an out-of-memory, when the
+            // halved budget stands until the model is reopened
+            let pref_budget = budget_mb as usize * (1 << 20);
+            s.residency.budget = if s.residency.oom_count == 0 {
+                pref_budget
+            } else {
+                s.residency.budget.min(pref_budget)
+            };
+            if crate::gpu_out_of_memory() {
+                let gone = s.residency.on_out_of_memory();
+                s.gpu_drop.extend(gone);
+                crate::gpu_memory_ok();
+                log::warn!(
+                    "video memory ran out; full texture pages dropped and the budget is now {} MB",
+                    s.residency.budget >> 20
+                );
+            }
+            let plan = s.residency.tick(&used, idle, &s.texture_pngs);
+            if let Some((i, data)) = plan.upload {
+                let mut pages = s.gpu_pages.take().map(|p| (*p).clone()).unwrap_or_default();
+                pages.retain(|(k, _)| *k != i);
+                pages.push((i, data));
+                s.gpu_pages = Some(std::sync::Arc::new(pages));
+                s.gpu_pages_uploaded.store(false, std::sync::atomic::Ordering::Release);
+            }
+            s.gpu_drop.extend(plan.drop);
+            // nothing else wakes an idle editor: come back when the full
+            // pages are due to go
+            if let Some(wait) = s.residency.idle_wake() {
+                ui.ctx().request_repaint_after(wait);
+            }
+            if s.residency.oom_count > 0 {
+                let note = crate::i18n::tr(
+                    "Video memory ran out: textures beyond the budget draw at lower detail. Close other models or windows to give it back.",
+                );
+                let at = view.left_top() + vec2(12.0, 12.0);
+                let galley = vp.layout(
+                    note.to_string(),
+                    FontId::proportional(13.0),
+                    Color32::WHITE,
+                    view.width() - 48.0,
+                );
+                let back = Rect::from_min_size(at, galley.size() + vec2(16.0, 10.0));
+                vp.rect_filled(back, 6.0, theme::pal().rotation_red.gamma_multiply(0.9));
+                vp.galley(at + vec2(8.0, 5.0), galley, Color32::WHITE);
+            }
+            if s.gpu_pages.is_some()
+                && s.gpu_pages_uploaded.load(std::sync::atomic::Ordering::Acquire)
+            {
+                s.gpu_pages = None;
+            }
+            let cb = crate::gpu_view::callback(
+                view,
+                &s.puppet,
+                s.gpu_pending.clone(),
+                s.gpu_uploaded.clone(),
+                s.gpu_pages.clone(),
+                s.gpu_pages_uploaded.clone(),
+                None,
+                pos2(origin.x, origin.y),
+                scale,
+                ui.ctx().pixels_per_point(),
+                view_solo.as_ref(),
+                // the atlas view leaves the art unclipped, as exported
+                &if self.atlas_view { Vec::new() } else { s.art_boxes() },
+                // Mesh Edit draws the mesh's art frozen above the scrim; the
+                // live one under it would show every edit re-cutting it
+                self.mesh_edit,
+            );
+            vp.add(cb);
+        } else {
+            // Solo: the others first behind the inactive color, then the
+            // soloed meshes in front as they are
+            let solo = view_solo;
+            let draws: Vec<_> = s.puppet.drawables().collect();
+            let soloed = |mi: usize| solo.as_ref().is_some_and(|v| v.meshes.contains(&mi));
+            let order = draws
+                .iter()
+                .filter(|d| !soloed(d.mesh))
+                .map(|d| (d, false))
+                .chain(draws.iter().filter(|d| soloed(d.mesh)).map(|d| (d, true)));
+            for (d, front) in order {
+                if d.opacity <= 0.0 || d.indices.is_empty() || self.mesh_edit == Some(d.mesh) {
+                    continue;
+                }
+                let texture = s.textures.get(d.texture as usize).and_then(|t| t.as_ref());
+                let k = match (&solo, front) {
+                    (Some(v), false) => v.tint,
+                    _ => [1.0; 4],
+                };
+                let a = d.opacity * k[3];
+                let tint = Color32::from_rgba_premultiplied(
+                    (k[0] * a * 255.0) as u8,
+                    (k[1] * a * 255.0) as u8,
+                    (k[2] * a * 255.0) as u8,
+                    (a * 255.0) as u8,
+                );
+                let mut mesh = match texture {
+                    Some(t) => egui::Mesh::with_texture(t.id()),
+                    None => egui::Mesh::default(),
+                };
+                mesh.vertices.reserve(d.positions.len() / 2);
+                let (pairs, _) = d.positions.as_chunks::<2>();
+                let (uv_pairs, _) = d.uvs.as_chunks::<2>();
+                let mut uvs = uv_pairs.iter();
+                for &[x, y] in pairs {
+                    let uv = match (texture, uvs.next()) {
+                        (Some(_), Some(&[u, v])) => pos2(u, v),
+                        _ => egui::epaint::WHITE_UV,
+                    };
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: to_screen(x, y),
+                        uv,
+                        color: tint,
+                    });
+                }
+                mesh.indices.extend(d.indices.iter().map(|&i| i as u32));
+                add_mesh_shape(vp, mesh);
+            }
+        }
+    }
+
+    /// Bones over the art: the Bone tool draws them, Weight Paint brushes their weights, and the arrow picks one under a click before the art under it. Returns whether a bone took the click.
+    fn bones_layer(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool) -> bool {
+        let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
+        let Some(s) = &mut self.session else {
+            return Default::default();
+        };
         // bones, over the art: the Bone tool draws them, Weight Paint brushes
         // their weights, and the arrow picks one under a click before the
         // art under it
@@ -820,17 +1403,8 @@ impl EditorUi {
             if free && self.tool == Tool::WeightPaint {
                 let pen = self.pen.brush(&self.prefs);
                 let opts = &self.tool_opts.bones;
-                act = bones::weight_paint(
-                    ui,
-                    &vp,
-                    &resp,
-                    &mut self.bones,
-                    s,
-                    &segs,
-                    bview,
-                    opts,
-                    pen,
-                );
+                act =
+                    bones::weight_paint(ui, vp, resp, &mut self.bones, s, &segs, bview, opts, pen);
             }
             let hover = ui
                 .ctx()
@@ -841,7 +1415,7 @@ impl EditorUi {
             if self.tool == Tool::WeightPaint {
                 picked = self.bones.active.into_iter().collect();
             }
-            bones::draw_bones(&vp, &segs, &picked, hover, self.disp.bone_color);
+            bones::draw_bones(vp, &segs, &picked, hover, self.disp.bone_color);
             // the bone New Bone is asking about, until it is made or closed
             if let Some((j, t)) = self.deformer_dialog.as_ref().and_then(|d| d.drawn_bone()) {
                 let (a, b) = (bview.screen(j), bview.screen(t));
@@ -856,8 +1430,7 @@ impl EditorUi {
                 // elsewhere goes under a selected warp or rotation deformer
                 let tip_of = sel_def.filter(|&d| is_bone(d));
                 let parent = sel_def.filter(|&d| !is_bone(d) && d < model.deformers.len());
-                act =
-                    bones::bone_tool(ui, &vp, &resp, &mut self.bones, &segs, bview, tip_of, parent);
+                act = bones::bone_tool(ui, vp, resp, &mut self.bones, &segs, bview, tip_of, parent);
             }
             let mods = ui.ctx().input(|i| i.modifiers);
             if free
@@ -880,7 +1453,7 @@ impl EditorUi {
                 let busy = self.rot_drag.is_some();
                 let start_ok =
                     |p: Pos2| on_bones && !busy && bones::off_bones(&segs, &picked, ROT_RING, p);
-                act = bones::marquee(ui, &vp, &resp, &mut self.bones, &segs, start_ok);
+                act = bones::marquee(ui, vp, resp, &mut self.bones, &segs, start_ok);
             }
             match act {
                 Some(bones::BoneAct::PickMany { bones, add }) => {
@@ -953,6 +1526,16 @@ impl EditorUi {
                 None => {}
             }
         }
+        bone_click
+    }
+
+    /// The arrow tool on the canvas: picking meshes and deformers under the pointer, the lasso, and the right-click layer list.
+    fn arrow_picks(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
+        let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         if self.tool == Tool::Arrow
             && !space
             && self.mesh_edit.is_none()
@@ -1179,221 +1762,15 @@ impl EditorUi {
                 }
             }
         }
+    }
 
-        // picking clipping masks: say so on the canvas, Esc or another tool ends it
-        if let Some(mask) = self.clip_with {
-            let gone = s.puppet.model().art_meshes.get(mask).is_none();
-            if gone
-                || self.tool != Tool::Arrow
-                || self.mesh_edit.is_some()
-                || ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
-            {
-                self.clip_with = None;
-            } else {
-                let text = crate::i18n::trf(
-                    "Click the meshes {mask} should clip  ·  Alt+click clips inverted  ·  click again to take it off  ·  Esc to finish",
-                    &[("mask", &s.mesh_name(mask))],
-                );
-                let at = content.center_top() + vec2(0.0, 14.0);
-                let galley = vp.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
-                let bg =
-                    Rect::from_center_size(at + vec2(0.0, galley.size().y / 2.0), galley.size())
-                        .expand2(vec2(10.0, 5.0));
-                vp.rect_filled(bg, 4.0, theme::pal().accent.gamma_multiply(0.9));
-                vp.galley(bg.min + vec2(10.0, 5.0), galley, Color32::WHITE);
-                for (mi, m) in s.puppet.model().art_meshes.iter().enumerate() {
-                    if !m.masks.contains(&(mask as u32)) {
-                        continue;
-                    }
-                    let Some(g) = s.puppet.mesh_geometry(mi) else { continue };
-                    let (pos, _) = g.positions.as_chunks::<2>();
-                    let stroke = Stroke::new(1.0, theme::pal().accent);
-                    for t in g.indices.as_chunks::<3>().0 {
-                        let (Some(a), Some(b), Some(c2)) = (
-                            pos.get(t[0] as usize),
-                            pos.get(t[1] as usize),
-                            pos.get(t[2] as usize),
-                        ) else {
-                            continue;
-                        };
-                        let (a, b, c2) =
-                            (to_screen(a[0], a[1]), to_screen(b[0], b[1]), to_screen(c2[0], c2[1]));
-                        vp.line_segment([a, b], stroke);
-                        vp.line_segment([b, c2], stroke);
-                        vp.line_segment([c2, a], stroke);
-                    }
-                }
-            }
-        }
-        if let Some(target) = self.clip_pick {
-            let gone = s.puppet.model().art_meshes.get(target).is_none();
-            if gone
-                || self.tool != Tool::Arrow
-                || self.mesh_edit.is_some()
-                || ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
-            {
-                self.clip_pick = None;
-            } else {
-                let text = crate::i18n::trf(
-                    "Click the mesh that clips {mesh}  ·  Shift+click for more  ·  Esc to finish",
-                    &[("mesh", &s.mesh_name(target))],
-                );
-                let at = content.center_top() + vec2(0.0, 14.0);
-                let galley = vp.layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
-                let bg =
-                    Rect::from_center_size(at + vec2(0.0, galley.size().y / 2.0), galley.size())
-                        .expand2(vec2(10.0, 5.0));
-                vp.rect_filled(bg, 4.0, theme::pal().accent.gamma_multiply(0.9));
-                vp.galley(bg.min + vec2(10.0, 5.0), galley, Color32::WHITE);
-            }
-        }
-
-        // the Edit Mesh tool: clicking a mesh jumps straight into edit mode,
-        // on the selected mesh when it is drawn there, else on the front one
-        // drawn there; a click where nothing is drawn does nothing
-        if self.tool == Tool::MeshManual
-            && !space
-            && self.mesh_edit.is_none()
-            && resp.clicked()
-            && let Some(ptr) = resp.interact_pointer_pos()
-        {
-            let ux = ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit;
-            let uy = ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit;
-            let hits =
-                hits_visible(s, &mut self.pick_alpha, ux, uy, &|m| self.mesh_locked.contains(&m));
-            let cur = match self.selected {
-                Some(Sel::Mesh(m)) if hits.contains(&m) => Some(m),
-                _ => None,
-            };
-            if let Some(mi) = cur.or(hits.first().copied()) {
-                self.selected = Some(Sel::Mesh(mi));
-                self.mesh_edit = Some(mi);
-                self.mesh_edit_also = mesh_pick_others(&self.multi_sel, mi);
-                self.mesh_drag = None;
-                self.mesh_snapshot = Some(s.puppet.model().clone());
-            } else {
-                set_notice(&mut self.notice, crate::i18n::tr("Click an art mesh to edit it."));
-            }
-        }
-
-        // creation tools: a click places the deformer around the selection
-        if matches!(self.tool, Tool::WarpCreate | Tool::RotationCreate)
-            && !space
-            && self.mesh_edit.is_none()
-            && resp.clicked()
-            && let Some(ptr) = resp.interact_pointer_pos()
-        {
-            let ux = ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit;
-            let uy = ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit;
-            // nothing selected: the deformer holds the mesh under the click,
-            // instead of quietly coming out empty and moving nothing
-            // (the selection read by hand: the session is borrowed here)
-            let nothing = self.multi_sel.is_empty()
-                && !matches!(self.selected, Some(Sel::Mesh(_)) | Some(Sel::Deformer(_)));
-            if nothing
-                && let Some(mi) =
-                    hit_visible(s, &mut self.pick_alpha, ux, uy, &|m| self.mesh_locked.contains(&m))
-            {
-                self.selected = Some(Sel::Mesh(mi));
-                self.multi_sel = vec![mi];
-            }
-            self.pending_create = Some((self.tool == Tool::WarpCreate, Some((ux, uy))));
-        }
-
-        // the lasso: draw the freehand outline while dragging, select the
-        // front-most mesh caught inside on release
-        // with a mesh or warp selected the lasso picks its points instead (the
-        // point tool handles that); otherwise it selects whole meshes
-        let lasso_points = match self.selected {
-            Some(Sel::Mesh(_)) => true,
-            Some(Sel::Deformer(d)) => s.puppet.warp_grid(d).is_some(),
-            _ => false,
+    /// Overlays and handles for whatever is selected: warp grids, rotation and bone handles, group boxes, and their drags.
+    fn selection_overlays(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { c, origin, scale, mirror_x, mirror_tol, space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
         };
-        if self.tool == Tool::Lasso && !space && self.mesh_edit.is_none() && lasso_points {
-            // a click off the object's points and box lets go of it, so the
-            // next lasso selects meshes again
-            if resp.clicked() && !self.pts.hot && self.pts.picked.is_empty() {
-                self.selected = None;
-                self.multi_sel.clear();
-            }
-        }
-        if self.tool == Tool::Lasso && !space && self.mesh_edit.is_none() && !lasso_points {
-            if resp.drag_started() {
-                self.lasso.clear();
-            }
-            if resp.dragged()
-                && let Some(ptr) = resp.interact_pointer_pos()
-                && self.lasso.last().is_none_or(|l| l.distance(ptr) > 2.0)
-            {
-                self.lasso.push(ptr);
-            }
-            if self.lasso.len() > 1 {
-                vp.add(egui::Shape::line(
-                    self.lasso.clone(),
-                    Stroke::new(1.0, theme::pal().accent),
-                ));
-                if let (Some(&first), Some(&last)) = (self.lasso.first(), self.lasso.last()) {
-                    vp.add(egui::Shape::dashed_line(
-                        &[last, first],
-                        Stroke::new(1.0, theme::pal().accent),
-                        4.0,
-                        3.0,
-                    ));
-                }
-            }
-            if resp.drag_stopped() {
-                let mut caught_all: Vec<usize> = Vec::new();
-                if self.lasso.len() > 2 {
-                    let order: Vec<_> = s.puppet.drawables().map(|d| d.mesh).collect();
-                    for &mi in &order {
-                        if !mesh_pickable(s, mi) || self.mesh_locked.contains(&mi) {
-                            continue;
-                        }
-                        let Some(g) = s.puppet.mesh_geometry(mi) else { continue };
-                        let (pos, _) = g.positions.as_chunks::<2>();
-                        let caught = pos.iter().any(|xy| {
-                            point_edit::point_in_polygon(to_screen(xy[0], xy[1]), &self.lasso)
-                        });
-                        if caught {
-                            caught_all.push(mi);
-                        }
-                    }
-                }
-                // the front-most is primary; the rest stay selected with it
-                self.selected = caught_all.last().copied().map(Sel::Mesh);
-                self.multi_sel = caught_all;
-                if self.multi_sel.len() > 1 {
-                    log::info!("lasso selected {} meshes", self.multi_sel.len());
-                }
-                self.lasso.clear();
-            } else if resp.clicked() {
-                self.selected = None;
-                self.multi_sel.clear();
-            }
-        }
-
-        // the lasso's extra picks get a lighter wireframe
-        for &mi in &self.multi_sel {
-            if self.selected == Some(Sel::Mesh(mi)) {
-                continue;
-            }
-            if let Some(g) = s.puppet.mesh_geometry(mi) {
-                let stroke = Stroke::new(1.0, theme::pal().accent.gamma_multiply(0.5));
-                let (pos, _) = g.positions.as_chunks::<2>();
-                let (tris, _) = g.indices.as_chunks::<3>();
-                for &[a, b, cx] in tris {
-                    let (Some(p0), Some(p1), Some(p2)) =
-                        (pos.get(a as usize), pos.get(b as usize), pos.get(cx as usize))
-                    else {
-                        continue;
-                    };
-                    vp.line_segment([to_screen(p0[0], p0[1]), to_screen(p1[0], p1[1])], stroke);
-                    vp.line_segment([to_screen(p1[0], p1[1]), to_screen(p2[0], p2[1])], stroke);
-                    vp.line_segment([to_screen(p2[0], p2[1]), to_screen(p0[0], p0[1])], stroke);
-                }
-            }
-        }
-
         // overlays for whatever is selected
         let mut warp_hot = false;
         let mut group_live = false;
@@ -1442,7 +1819,7 @@ impl EditorUi {
                 if editable {
                     self.pts.bind((3, key));
                     self.pts.weights = weights;
-                    let inp = point_edit::PtInput::read(ui, &resp);
+                    let inp = point_edit::PtInput::read(ui, resp);
                     let opts = point_edit::PtOpts {
                         whole_box: true,
                         marquee: true,
@@ -1556,7 +1933,7 @@ impl EditorUi {
                     vp.circle_filled(*p, 1.8, mesh_wire(s, gm, self.disp.mesh_color));
                 }
                 if editable {
-                    point_edit::draw_overlay(&self.pts, &vp, &pts, true, 0.0, grab_hot);
+                    point_edit::draw_overlay(&self.pts, vp, &pts, true, 0.0, grab_hot);
                 }
             }
             Some(Sel::Mesh(mi)) => {
@@ -1589,7 +1966,7 @@ impl EditorUi {
                     let mut near_cp = None;
                     let mut path_busy = false;
                     if editable && !path_s.is_empty() {
-                        let inp = point_edit::PtInput::read(ui, &resp);
+                        let inp = point_edit::PtInput::read(ui, resp);
                         let probe = if inp.drag_started { inp.origin.or(inp.ptr) } else { inp.ptr };
                         near_cp = probe.and_then(|p| nearest_within(&path_s, p, 8.0));
                         if inp.drag_started
@@ -1732,7 +2109,7 @@ impl EditorUi {
                     if editable && !path_busy && near_cp.is_none() {
                         self.pts.bind((1, mi));
                         self.pts.weights = self.brush_w.get(&(1, mi)).cloned().unwrap_or_default();
-                        let inp = point_edit::PtInput::read(ui, &resp);
+                        let inp = point_edit::PtInput::read(ui, resp);
                         let opts = point_edit::PtOpts {
                             whole_box: true,
                             marquee: true,
@@ -1848,10 +2225,10 @@ impl EditorUi {
                             if hover_pt == Some(vi) && self.pts.drag.is_none() { 4.0 } else { 1.8 };
                         vp.circle_filled(*p, r, wire);
                     }
-                    draw_weights(&vp, &pts, self.brush_w.get(&(1, mi)), self.disp.weight_color);
+                    draw_weights(vp, &pts, self.brush_w.get(&(1, mi)), self.disp.weight_color);
                     if !path_s.is_empty() {
                         draw_path(
-                            &vp,
+                            vp,
                             &path_s,
                             self.path_width * scale,
                             self.path_hardness,
@@ -1859,7 +2236,7 @@ impl EditorUi {
                         );
                     }
                     if editable {
-                        point_edit::draw_overlay(&self.pts, &vp, &pts, true, 0.0, grab_hot);
+                        point_edit::draw_overlay(&self.pts, vp, &pts, true, 0.0, grab_hot);
                     }
                 }
             }
@@ -1874,8 +2251,8 @@ impl EditorUi {
                     let bview = bones::View { origin, scale, canvas: c };
                     bones::multi_drag(
                         ui,
-                        &vp,
-                        &resp,
+                        vp,
+                        resp,
                         &mut self.bones,
                         s,
                         bview,
@@ -1930,7 +2307,7 @@ impl EditorUi {
                 if editable {
                     self.pts.bind((4, key));
                     self.pts.weights = Vec::new();
-                    let inp = point_edit::PtInput::read(ui, &resp);
+                    let inp = point_edit::PtInput::read(ui, resp);
                     let opts = point_edit::PtOpts {
                         whole_box: true,
                         marquee: true,
@@ -2101,7 +2478,7 @@ impl EditorUi {
                     vp.circle_filled(*p, 2.0, theme::pal().accent);
                 }
                 if editable {
-                    point_edit::draw_overlay(&self.pts, &vp, &pts, true, 0.0, grab_hot);
+                    point_edit::draw_overlay(&self.pts, vp, &pts, true, 0.0, grab_hot);
                 }
             }
             Some(Sel::Deformer(di)) => {
@@ -2148,7 +2525,7 @@ impl EditorUi {
                                 .copied()
                                 .unwrap_or((2.min(cols as usize), 2.min(rows as usize)))
                         };
-                        let inp = point_edit::PtInput::read(ui, &resp);
+                        let inp = point_edit::PtInput::read(ui, resp);
                         let values: Vec<f32> = (0..s.puppet.model().parameters.len())
                             .map(|i| s.puppet.value(i))
                             .collect();
@@ -2288,7 +2665,7 @@ impl EditorUi {
                         } else {
                             self.brush_w.get(&(2, di)).cloned().unwrap_or_default()
                         };
-                        let inp = point_edit::PtInput::read(ui, &resp);
+                        let inp = point_edit::PtInput::read(ui, resp);
                         let reach = if self.warp_bezier { 0.0 } else { 8.0 };
                         // in Bezier mode the box stands off the grid so its dots
                         // don't sit on the outer anchors
@@ -2508,7 +2885,7 @@ impl EditorUi {
                         }
                     }
                     draw_weights(
-                        &vp,
+                        vp,
                         &screen_pts,
                         self.brush_w.get(&(2, di)),
                         self.disp.weight_color,
@@ -2539,7 +2916,7 @@ impl EditorUi {
                     if editable && !bez_busy {
                         point_edit::draw_overlay(
                             &self.pts,
-                            &vp,
+                            vp,
                             &screen_pts,
                             true,
                             if self.warp_bezier { 16.0 } else { 0.0 },
@@ -2973,17 +3350,17 @@ impl EditorUi {
         if !warp_hot {
             self.pts.on_handle = false;
         }
+    }
 
-        if self.tool != Tool::DeformBrush
-            && let Some(st) = self.dbrush.take()
-        {
-            for (live, _, _) in &st.parts {
-                live.restore(&mut s.puppet);
-            }
-            s.dirty = true;
-        }
+    /// The Deform Brush: a soft push of the points under the brush.
+    fn deform_brush_tool(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { view, c, scale, space, resp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         if self.tool == Tool::DeformBrush && !space && self.mesh_edit.is_none() {
-            let sizing = size_brush(ui, &resp, &mut self.tool_opts.brush_size, 4.0);
+            let sizing = size_brush(ui, resp, &mut self.tool_opts.brush_size, 4.0);
             // a pen's pressure sizes and weights the stroke as set
             let (pen_size, pen_strength) = self.pen.brush(&self.prefs);
             let r = self.tool_opts.brush_size.clamp(4.0, 400.0) * pen_size;
@@ -3227,14 +3604,22 @@ impl EditorUi {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
         }
+    }
 
+    /// Brush Selection: paint a soft selection onto the selected meshes' or warp's points.
+    fn brush_select_tool(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { view, space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         // Brush Selection: paint a soft selection onto the selected meshes' or
         // warp's points. Drag adds weight (Alt takes it away), dabs spaced
         // by distance so the speed of the stroke doesn't matter; B + drag
         // sizes the brush; Esc clears. The arrow tool then moves every
         // painted point by its weight.
         if self.tool == Tool::BrushSelect && !space && self.mesh_edit.is_none() {
-            let b_down = size_brush(ui, &resp, &mut self.tool_opts.brush_size, 2.0);
+            let b_down = size_brush(ui, resp, &mut self.tool_opts.brush_size, 2.0);
             let (ptr, alt, esc) = ui.ctx().input(|i| {
                 (i.pointer.latest_pos(), i.modifiers.alt, i.key_pressed(egui::Key::Escape))
             });
@@ -3336,7 +3721,7 @@ impl EditorUi {
                 self.brush_w.retain(|_, w| w.iter().any(|x| *x > 1e-3));
             }
             for (key, pts) in &targets {
-                draw_weights(&vp, pts, self.brush_w.get(key), self.disp.weight_color);
+                draw_weights(vp, pts, self.brush_w.get(key), self.disp.weight_color);
             }
             if let Some(p) = ptr
                 && resp.hovered()
@@ -3346,7 +3731,15 @@ impl EditorUi {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
         }
+    }
 
+    /// The Deform Path tool: lay and edit a path on the selected mesh.
+    fn deform_path_tool(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         // the Deform Path tool lays a path on the selected mesh: click adds a
         // control point, dragging one moves it, Alt+click deletes it,
         // Backspace removes the last. Placing deforms nothing; the arrow tool
@@ -3354,7 +3747,7 @@ impl EditorUi {
         // own path, level 1 hides them, as in Cubism.
         if self.tool == Tool::DeformPath && !space && self.mesh_edit.is_none() {
             let level = self.edit_level;
-            let inp = point_edit::PtInput::read(ui, &resp);
+            let inp = point_edit::PtInput::read(ui, resp);
             let target = match self.selected {
                 Some(Sel::Mesh(mi)) => Some(mi),
                 _ => None,
@@ -3461,7 +3854,7 @@ impl EditorUi {
                         vp.line_segment([b, c2], stroke);
                         vp.line_segment([c2, a], stroke);
                     }
-                    draw_path(&vp, &path_s, self.path_width * scale, self.path_hardness, near);
+                    draw_path(vp, &path_s, self.path_width * scale, self.path_hardness, near);
                     if near.is_some() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     } else {
@@ -3500,12 +3893,19 @@ impl EditorUi {
                 }
             }
         }
+    }
 
+    /// The Art Path tool: stroke a path that becomes a mesh.
+    fn art_path_tool(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
+        let Some(s) = &mut self.session else {
+            return;
+        };
         if self.tool == Tool::ArtPath && !space && self.mesh_edit.is_none() {
             use ayatsuri_format::model::ArtPath;
             let guides = if self.show_guides { s.guides.clone() } else { Vec::new() };
             let snap = |q: [f32; 2]| snap_to_guides(&guides, q, 6.0 / scale);
-            let inp = point_edit::PtInput::read(ui, &resp);
+            let inp = point_edit::PtInput::read(ui, resp);
             let to_px = |p: Pos2| [(p.x - origin.x) / scale, (p.y - origin.y) / scale];
             let on_screen = |q: [f32; 2]| pos2(origin.x + q[0] * scale, origin.y + q[1] * scale);
             let editing = match self.selected {
@@ -3790,7 +4190,15 @@ impl EditorUi {
                 });
             }
         }
+    }
 
+    /// Mesh Edit mode: dim everything, redraw the target mesh with a strong wireframe and draggable vertex handles. Returns the op this frame asks for, and whether a click moved the editing to another mesh.
+    fn mesh_edit_layer(&mut self, ui: &mut Ui, cx: &Scene) -> (Option<MeshOp>, bool) {
+        let Scene { view, c, origin, scale, mirror_x, mirror_tol, space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return Default::default();
+        };
         // mesh edit mode: dim everything, redraw the target mesh on top with
         // a strong wireframe and draggable vertex handles
         if let Some(mi) = self.mesh_edit
@@ -3798,28 +4206,6 @@ impl EditorUi {
         {
             self.mesh_edit = None;
             self.mesh_drag = None;
-        }
-        enum MeshOp {
-            Move(usize, usize, f32, f32),
-            /// Mesh Edit's move: the vertex slides over the art (new uv).
-            Slide(usize, usize, f32, f32, (f32, f32)),
-            /// Several points moved in one undo step (a point and its
-            /// mirror): each slides over the art when its uv is known.
-            SlideMany(usize, Vec<PointMove>),
-            Add(usize, usize, [f32; 3], Option<(f32, f32)>),
-            /// A point placed by weights on three others, optionally
-            /// closing a face onto an edge, with lines to `links`; `follow`
-            /// makes it the start of the next line.
-            AddFree(usize, [usize; 3], [f32; 3], Option<(u16, u16)>, Vec<u16>, bool),
-            /// The same, placed on the mesh as it was on entering Mesh Edit.
-            AddRef(usize, [usize; 3], [f32; 3], Option<(u16, u16)>, Vec<u16>, bool),
-            Connect(usize, u16, u16),
-            Cut(usize, u16, u16),
-            /// The cut tool's sweep: every edge and line it crossed.
-            CutMany(usize, Vec<(u16, u16)>),
-            EraseMany(usize, Vec<usize>),
-            Del(usize, usize),
-            Paste(usize, Vec<ayatsuri_core::edit::PastedPoint>, Vec<[usize; 3]>),
         }
         let mut mesh_op: Option<MeshOp> = None;
         // a click that moved the editing to another mesh does nothing else
@@ -4283,7 +4669,7 @@ impl EditorUi {
                 // the erase brush: everything the circle sweeps is marked,
                 // and the whole stroke goes in one undo step on release
                 if self.mesh_mode == 5 && !space {
-                    let sizing = size_brush(ui, &resp, &mut self.tool_opts.brush_size, 4.0);
+                    let sizing = size_brush(ui, resp, &mut self.tool_opts.brush_size, 4.0);
                     let r =
                         self.tool_opts.brush_size.clamp(4.0, 400.0) * self.pen.brush(&self.prefs).0;
                     let painting =
@@ -4719,7 +5105,7 @@ impl EditorUi {
                         });
                     }
                     mesh.indices.extend(art.indices.iter().map(|&i| i as u32));
-                    add_mesh_shape(&vp, mesh);
+                    add_mesh_shape(vp, mesh);
                 }
 
                 let wire = mesh_wire(s, mi, theme::pal().accent);
@@ -4786,8 +5172,8 @@ impl EditorUi {
                     let sv = stroke_tool::View { origin, scale, rect: view };
                     let act = stroke_tool::stroke_tool(
                         ui,
-                        &vp,
-                        &resp,
+                        vp,
+                        resp,
                         &mut self.stroke_edit,
                         mi,
                         &self.tool_opts.stroke,
@@ -4862,6 +5248,22 @@ impl EditorUi {
                 }
             }
         }
+        (mesh_op, mesh_switched)
+    }
+
+    /// Apply a Mesh Edit op: move, add, erase or paste points, reading their texture spots again where they end up drawn.
+    fn apply_mesh_op(
+        &mut self,
+        ui: &mut Ui,
+        cx: &Scene,
+        mesh_op: Option<MeshOp>,
+        mesh_switched: bool,
+    ) {
+        let Scene { mirror_x, mirror_tol, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         if let Some(op) = mesh_op.filter(|_| !mesh_switched) {
             // the points this op moves or adds, whose texture spot is read
             // again where they end up drawn
@@ -5238,7 +5640,15 @@ impl EditorUi {
                 }
             }
         }
+    }
 
+    /// Glue: weight-coloured points, a yellow tag per glue, and the weight brush while a glue is being edited.
+    fn glue_layer(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { space, resp, vp, .. } = *cx;
+        let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        let Some(s) = &mut self.session else {
+            return;
+        };
         // glue: weight-coloured points, a yellow tag per glue, and the weight
         // brush while a glue is being edited. Red is mesh A's priority,
         // green is B's, as in Cubism.
@@ -5340,7 +5750,7 @@ impl EditorUi {
                 // the weight brush: strength builds while dragging, lands on
                 // release as one undo step
                 if editing && self.tool == Tool::Glue && !space {
-                    let sizing = size_brush(ui, &resp, &mut self.tool_opts.brush_size, 4.0);
+                    let sizing = size_brush(ui, resp, &mut self.tool_opts.brush_size, 4.0);
                     let (pen_size, pen_strength) = self.pen.brush(&self.prefs);
                     let r = self.tool_opts.brush_size.clamp(4.0, 400.0) * pen_size;
                     if let Some(p) = ptr {
@@ -5388,62 +5798,14 @@ impl EditorUi {
                 }
             }
         }
+    }
 
-        if let Some(cmd) = self.pending_guide.take() {
-            let px = |p: Pos2| ((p.x - origin.x) / scale, (p.y - origin.y) / scale);
-            let mut lines: Vec<(bool, f32)> = Vec::new();
-            match cmd {
-                GuideCmd::Mouse(_, p) if !view.contains(p) => {}
-                GuideCmd::At(which, p) | GuideCmd::Mouse(which, p) => {
-                    let (x, y) = px(p);
-                    if which != Some(false) {
-                        lines.push((true, x));
-                    }
-                    if which != Some(true) {
-                        lines.push((false, y));
-                    }
-                }
-                GuideCmd::Center => {
-                    lines.push((true, cw / 2.0));
-                    lines.push((false, ch / 2.0));
-                }
-                GuideCmd::AtVertex => {
-                    let at = |pos: &[f32], v: usize| {
-                        let x = pos.get(v * 2).copied()?;
-                        let y = pos.get(v * 2 + 1).copied()?;
-                        Some((
-                            x * c.pixels_per_unit + c.origin_x,
-                            y * c.pixels_per_unit + c.origin_y,
-                        ))
-                    };
-                    let first = self.pts.picked.iter().next().copied();
-                    let found = match (self.pts.owner, first) {
-                        (Some((1, mi)), Some(v)) => {
-                            s.puppet.mesh_geometry(mi).and_then(|g| at(g.positions, v))
-                        }
-                        (Some((2, di)), Some(v)) => {
-                            s.puppet.warp_grid(di).and_then(|(g, _, _)| at(g, v))
-                        }
-                        _ => None,
-                    };
-                    match found {
-                        Some((x, y)) => {
-                            lines.push((true, x));
-                            lines.push((false, y));
-                        }
-                        None => log::info!("pick a vertex first (click a point of a mesh or warp)"),
-                    }
-                }
-            }
-            if !lines.is_empty() {
-                log::info!("{} guide line(s) added", lines.len());
-            }
-            for (vertical, at) in lines {
-                s.guides.push(ayatsuri_format::GuideLine::new(vertical, at.round()));
-                s.modified = true;
-            }
-            self.show_guides = true;
-        }
+    /// Rulers and guide lines, and dragging new guides off the rulers.
+    fn guide_rulers(&mut self, ui: &mut Ui, cx: &Scene) {
+        let Scene { view, origin, scale, mirror_x, vp, .. } = *cx;
+        let Some(s) = &mut self.session else {
+            return;
+        };
         if self.show_guides {
             const RULER: f32 = 14.0;
             if let Some(ax) = mirror_x
@@ -5632,216 +5994,6 @@ impl EditorUi {
                     self.guide_drag = None;
                 }
             }
-        }
-        if self.show_guide_settings {
-            let mut open = true;
-            crate::windows::Dialog::new(crate::i18n::tr("Guide Line Settings"))
-                .open(&mut open)
-                .resizable(vec2(460.0, 380.0), vec2(380.0, 240.0))
-                .show(ui.ctx(), |ui| {
-                    let mut changed = false;
-                    let mut remove = None;
-                    ui.horizontal(|ui| {
-                        if ui.button(crate::i18n::tr("New Guide Line")).clicked() {
-                            s.guides
-                                .push(ayatsuri_format::GuideLine::new(false, (ch / 2.0).round()));
-                            changed = true;
-                        }
-                        ui.separator();
-                        ui.label(crate::i18n::tr("Change color of all guide lines"));
-                        let mut all = s
-                            .guides
-                            .first()
-                            .map_or(ayatsuri_format::GuideLine::DEFAULT_COLOR, |g| g.color);
-                        if ui.color_edit_button_srgba_unmultiplied(&mut all).changed() {
-                            for g in &mut s.guides {
-                                g.color = all;
-                            }
-                            changed = true;
-                        }
-                    });
-                    ui.add_space(4.0);
-                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-                        egui::Grid::new("guide-lines").striped(true).show(ui, |ui| {
-                            for h in ["No.", "Type", "Position", "Color", "Memo", ""] {
-                                ui.weak(crate::i18n::tr(h));
-                            }
-                            ui.end_row();
-                            for (i, g) in s.guides.iter_mut().enumerate() {
-                                ui.label((i + 1).to_string());
-                                egui::ComboBox::from_id_salt(("guide-type", i))
-                                    .selected_text(if g.vertical {
-                                        crate::i18n::tr("Vertical")
-                                    } else {
-                                        crate::i18n::tr("Horizontal")
-                                    })
-                                    .show_ui(ui, |ui| {
-                                        changed |= ui
-                                            .selectable_value(
-                                                &mut g.vertical,
-                                                false,
-                                                crate::i18n::tr("Horizontal"),
-                                            )
-                                            .changed();
-                                        changed |= ui
-                                            .selectable_value(
-                                                &mut g.vertical,
-                                                true,
-                                                crate::i18n::tr("Vertical"),
-                                            )
-                                            .changed();
-                                    });
-                                changed |= ui
-                                    .add(egui::DragValue::new(&mut g.at).speed(1.0).suffix(" px"))
-                                    .changed();
-                                changed |=
-                                    ui.color_edit_button_srgba_unmultiplied(&mut g.color).changed();
-                                changed |= ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut g.memo)
-                                            .desired_width(140.0),
-                                    )
-                                    .changed();
-                                if ui
-                                    .small_button("×")
-                                    .on_hover_text(crate::i18n::tr("Delete"))
-                                    .clicked()
-                                {
-                                    remove = Some(i);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    });
-                    if let Some(i) = remove {
-                        s.guides.remove(i);
-                        changed = true;
-                    }
-                    if changed {
-                        s.modified = true;
-                    }
-                });
-            self.show_guide_settings = open;
-        }
-        if self.show_guide_image_settings {
-            let mut open = true;
-            crate::windows::Dialog::new(crate::i18n::tr("Guide Images"))
-                .open(&mut open)
-                .resizable(vec2(640.0, 340.0), vec2(460.0, 200.0))
-                .show(ui.ctx(), |ui| {
-                    let mut changed = false;
-                    let mut remove = None;
-                    ui.weak(crate::i18n::tr(
-                        "Guide images are saved with the project and never exported.",
-                    ));
-                    ui.add_space(4.0);
-                    if s.guide_images.is_empty() {
-                        ui.label(crate::i18n::tr(
-                            "No guide images yet: File > Import Guide Image… adds one.",
-                        ));
-                    }
-                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                        egui::Grid::new("guide-images").striped(true).show(ui, |ui| {
-                            for h in
-                                ["", "Name", "X", "Y", "Scale", "Opacity", "Above the model", ""]
-                            {
-                                ui.weak(crate::i18n::tr(h));
-                            }
-                            ui.end_row();
-                            for (i, g) in s.guide_images.iter_mut().enumerate() {
-                                changed |= ui.checkbox(&mut g.visible, "").changed();
-                                changed |= ui
-                                    .add(
-                                        egui::TextEdit::singleline(&mut g.name)
-                                            .desired_width(140.0),
-                                    )
-                                    .changed();
-                                changed |= ui
-                                    .add(egui::DragValue::new(&mut g.x).speed(1.0).suffix(" px"))
-                                    .changed();
-                                changed |= ui
-                                    .add(egui::DragValue::new(&mut g.y).speed(1.0).suffix(" px"))
-                                    .changed();
-                                changed |= ui
-                                    .add(
-                                        egui::DragValue::new(&mut g.scale)
-                                            .speed(0.01)
-                                            .range(0.01..=100.0)
-                                            .fixed_decimals(2),
-                                    )
-                                    .changed();
-                                changed |= ui
-                                    .add(
-                                        egui::Slider::new(&mut g.opacity, 0.0..=1.0)
-                                            .show_value(false),
-                                    )
-                                    .changed();
-                                changed |= ui.checkbox(&mut g.above, "").changed();
-                                if ui
-                                    .small_button("×")
-                                    .on_hover_text(crate::i18n::tr("Delete"))
-                                    .clicked()
-                                {
-                                    remove = Some(i);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                    });
-                    if let Some(i) = remove {
-                        s.guide_images.remove(i);
-                        if i < s.guide_textures.len() {
-                            s.guide_textures.remove(i);
-                        }
-                        changed = true;
-                    }
-                    if changed {
-                        s.modified = true;
-                    }
-                });
-            self.show_guide_image_settings = open;
-        }
-
-        if self.tdeform.is_some() {
-            let xf = temp_deform::ViewXf {
-                origin,
-                scale,
-                cx: c.origin_x,
-                cy: c.origin_y,
-                ppu: c.pixels_per_unit,
-            };
-            self.temp_deform_canvas(ui, &resp, view, xf, space);
-        }
-
-        // zoom strip
-        let strip = Rect::from_min_max(pos2(content.min.x, view.max.y), content.max);
-        painter.rect_filled(strip, 0.0, theme::pal().chrome);
-        painter.line_segment(
-            [strip.left_top(), strip.right_top()],
-            Stroke::new(1.0, theme::pal().border),
-        );
-        let mut sb = ui.new_child(UiBuilder::new().max_rect(strip.shrink2(vec2(8.0, 2.0))));
-        sb.horizontal_centered(|ui| {
-            ui.label(egui::RichText::new(format!("{:.1} %", scale * 100.0)).size(11.0));
-            if ui.small_button("−").clicked() {
-                self.view_zoom = (self.view_zoom / 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
-            }
-            if ui.small_button("+").clicked() {
-                self.view_zoom = (self.view_zoom * 1.25).clamp(ZOOM_MIN, ZOOM_MAX);
-            }
-            if ui.small_button("1:1").clicked() {
-                self.view_zoom = 1.0 / fit;
-                self.view_pan = Vec2::ZERO;
-            }
-            if ui.small_button(crate::i18n::tr("Fit")).clicked() {
-                self.view_zoom = 1.0;
-                self.view_pan = Vec2::ZERO;
-            }
-        });
-        // a window over the canvas (Settings, say) keeps its own cursor:
-        // tool cursors are only for the canvas itself
-        if !resp.hovered() && !resp.dragged() {
-            ui.ctx().set_cursor_icon(cursor_before);
         }
     }
 }
