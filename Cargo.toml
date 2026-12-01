@@ -10,7 +10,7 @@ default-members = ["crates/*", "apps/*", "xtask"]
 exclude = ["crates/godot3/vendor/gdnative-sys", "crates/import/vendor/tinypsd"]
 
 [workspace.package]
-version = "0.6.3"
+version = "0.6.4-test.11"
 edition = "2024"
 license = "GPL-3.0"
 authors = ["Ayatsuri2D contributors"]
