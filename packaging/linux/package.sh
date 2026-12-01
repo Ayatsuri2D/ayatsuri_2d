@@ -10,7 +10,9 @@
 # Formats whose tool is missing are skipped with a note, so a plain dev box still gets the tar.
 # With RPM_SIGNING_KEY set (a file holding the release key's private half) the .rpm is signed;
 # nfpm reads the passphrase from NFPM_RPM_PASSPHRASE.
-# Built on CI's current Ubuntu runner (24.04, glibc 2.39): the binaries need glibc 2.39 or newer.
+# The binaries need the glibc of the box that built them or newer (CI's current Ubuntu runner).
+# With LINUX_FLAVOUR set (CI: "compat", built on Ubuntu 22.04 for glibc 2.35) the files are named
+# ayatsuri2d-<version>-linux-<arch>-<flavour>.*; AYATSURI_LINUX_FLAVOUR tells the updater the same.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
@@ -33,8 +35,8 @@ case "$ARCH" in
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
 export NFPM_ARCH
-BASENAME="ayatsuri2d-$VERSION-linux-$ARCH"
-echo "==> Ayatsuri2D $VERSION for Linux $ARCH ($FORMATS)"
+BASENAME="ayatsuri2d-$VERSION-linux-$ARCH${LINUX_FLAVOUR:+-$LINUX_FLAVOUR}"
+echo "==> Ayatsuri2D $VERSION for Linux $ARCH${LINUX_FLAVOUR:+ ($LINUX_FLAVOUR)} ($FORMATS)"
 
 if [ "$SKIP_BUILD" = 0 ]; then
   (cd "$ROOT" && cargo build --release --locked -p ayatsuri -p ayatsuri-launcher)

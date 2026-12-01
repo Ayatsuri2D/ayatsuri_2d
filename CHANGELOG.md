@@ -49,6 +49,12 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **Linux downloads refused to start on Ubuntu 24.04, Mint 22 and Debian 12**
+  with `GLIBC_2.43 not found`: GitHub's `ubuntu-latest` runner moved to Ubuntu
+  26.04, so 0.6.3 was built against glibc 2.43. Every Linux file now comes
+  twice: the regular one (glibc 2.43 or newer) and a `-compat` one built on
+  Ubuntu 22.04 for glibc 2.35 or newer. A compat install updates to compat
+  builds. (#74)
 - **PSD import rewritten over `tinypsd`.** The old `psd` crate (unmaintained
   since January 2024) threw away the folder record, never read layer masks,
   panicked on 16-bit files and had no zip decoder. Now: a hidden folder

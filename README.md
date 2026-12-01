@@ -77,8 +77,9 @@ These badges always show the newest version.
 | **Windows** 10 / 11 | `…-windows-x64-setup.exe` | Installer with Start Menu entry and `.aom` file association |
 | | `…-windows-x64.zip` | Portable: unzip and run `ayatsuri-launcher.exe` |
 | **macOS** 11+ | `…-macos-universal.dmg` | Apple Silicon and Intel |
-| **Linux** | `…-linux-x86_64.AppImage` | Any distro: mark it executable and run |
-| | `.deb` / `.rpm` | Debian, Ubuntu, Mint / Fedora, openSUSE |
+| **Linux** | `…-linux-x86_64.AppImage` | Any distro with glibc 2.43 or newer (Ubuntu 26.04, Fedora 44...): mark it executable and run |
+| | `…-linux-x86_64-compat.AppImage` | The same for glibc 2.35 and newer: Ubuntu 22.04 and 24.04, Mint 21 and 22, Debian 12 |
+| | `.deb` / `.rpm` | Debian, Ubuntu, Mint / Fedora, openSUSE (each also as `-compat`) |
 | | `.tar.gz` | Unpack and run `./install.sh` (per user, no root) |
 
 > [!NOTE]
@@ -108,7 +109,7 @@ then `rpm --checksig` on the file.
 
 | | Minimum | Recommended |
 |---|---|---|
-| **OS** | Windows 10 64-bit, macOS 11, or Linux x86_64 (glibc 2.39+) | same |
+| **OS** | Windows 10 64-bit, macOS 11, or Linux x86_64 (glibc 2.43+, or 2.35+ with the `-compat` downloads) | same |
 | **CPU** | 2 cores, 64-bit | 4 cores or more |
 | **Memory** | 1 GB free | 2 GB or more for very large models |
 | **Graphics** | integrated graphics with OpenGL 3.3, Vulkan, DirectX 12 or Metal | any dedicated GPU |
