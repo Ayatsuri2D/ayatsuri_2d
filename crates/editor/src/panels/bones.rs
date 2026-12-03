@@ -877,6 +877,9 @@ pub(super) fn bind_message(e: BindError) -> &'static str {
         BindError::NoCommonParent => tr(
             "These bones sit under different warp deformers, so no one parent holds them all. Weight the mesh to bones under the same warp, or to bones with no warp above them.",
         ),
+        BindError::OutsideParent => tr(
+            "These bones sit outside the mesh's deformer, and other meshes or deformers use them, so they can't move in under it. Select the mesh's warp, then draw the bones, so they go inside it.",
+        ),
     }
 }
 
