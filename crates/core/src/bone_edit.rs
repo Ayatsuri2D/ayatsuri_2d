@@ -332,6 +332,9 @@ pub enum BindError {
     /// No deformer has every bone under it with only rotation deformers
     /// and bones between: they sit under different warps.
     NoCommonParent,
+    /// The bones sit outside the mesh's own deformer and can't move in
+    /// under it (something else hangs off or leans on them).
+    OutsideParent,
 }
 
 /// The deformers `bone` may be weighted from: its ancestors up to and
@@ -376,13 +379,115 @@ pub fn bind_parent(model: &Model, mesh: usize, bones: &[usize]) -> Result<Option
 }
 
 /// Put `mesh` under the parent `bones` need, keeping where it is drawn.
-fn seat_mesh(model: &mut Model, mesh: usize, bones: &[usize]) -> Result<(), BindError> {
-    let parent = bind_parent(model, mesh, bones)?;
+/// A mesh never leaves the deformer it sits in for its bones: that would
+/// silently stop the deformer (an Angle X/Y warp) moving it. When the bones
+/// sit above the mesh's deformer instead, they move in under it, so the
+/// deformer bends the bones and the mesh together. `bones` follows any
+/// renumbering that causes.
+fn seat_mesh(model: &mut Model, mesh: usize, bones: &mut [usize]) -> Result<(), BindError> {
     let now = model.art_meshes.get(mesh).ok_or(BindError::NoMesh)?.parent_deformer;
-    if now != parent
-        && edit::set_parent(model, Child::Mesh(mesh), parent.map(|p| p as usize)).is_none()
-    {
-        return Err(BindError::NoCommonParent);
+    let wanted = bind_parent(model, mesh, bones);
+    if let Ok(parent) = wanted {
+        if parent == now {
+            return Ok(());
+        }
+        // a deeper parent keeps the mesh's own deformer above it
+        let deeper = match (now, parent) {
+            (None, _) => true,
+            (Some(n), Some(p)) => edit::deformer_under(model, p as usize, n as usize),
+            (Some(_), None) => false,
+        };
+        if deeper {
+            return match edit::set_parent(model, Child::Mesh(mesh), parent.map(|p| p as usize)) {
+                Some(_) => Ok(()),
+                None => Err(BindError::NoCommonParent),
+            };
+        }
+    }
+    let Some(home) = now else {
+        return wanted.map(|_| ());
+    };
+    lift_bones(model, mesh, home as usize, bones)
+}
+
+/// The top of `bone`'s chain: the last bone going up before a parent that
+/// is not a bone (or the root).
+fn chain_top(model: &Model, bone: usize) -> usize {
+    let mut top = bone;
+    for _ in 0..model.deformers.len() {
+        match model.deformers.get(top).and_then(|d| d.parent_deformer) {
+            Some(p) if is_bone(model, p as usize) => top = p as usize,
+            _ => break,
+        }
+    }
+    top
+}
+
+/// Move the chains of `bones` under `home`, the deformer `mesh` sits in,
+/// keeping where they are drawn. Refused when a chain sits under another
+/// deformer that `home` is not inside (it would stop moving with it), when
+/// `home` hangs off one of the chains, or when anything else hangs off or
+/// leans on a chain (it would start moving with `home`).
+fn lift_bones(
+    model: &mut Model,
+    mesh: usize,
+    home: usize,
+    bones: &mut [usize],
+) -> Result<(), BindError> {
+    let refuse = Err(BindError::OutsideParent);
+    let mut tops: Vec<usize> = Vec::new();
+    for &b in bones.iter() {
+        let t = chain_top(model, b);
+        if !tops.contains(&t) {
+            tops.push(t);
+        }
+    }
+    let in_chain = |m: &Model, d: usize| tops.iter().any(|&t| edit::deformer_under(m, d, t));
+    for &t in &tops {
+        let above = model.deformers.get(t).and_then(|d| d.parent_deformer);
+        if above.is_some_and(|a| !edit::deformer_under(model, home, a as usize)) {
+            return refuse;
+        }
+    }
+    if in_chain(model, home) {
+        return refuse;
+    }
+    let only_bones = (0..model.deformers.len()).all(|d| !in_chain(model, d) || is_bone(model, d));
+    let others_free = model.art_meshes.iter().enumerate().all(|(mi, m)| {
+        mi == mesh
+            || (!m.parent_deformer.is_some_and(|p| in_chain(model, p as usize))
+                && !mesh_bones(model, mi).iter().any(|&b| in_chain(model, b as usize)))
+    });
+    if !only_bones || !others_free {
+        return refuse;
+    }
+    // indices may re-sort as the chains move: follow everything by id
+    let id_of = |m: &Model, d: usize| m.deformers.get(d).map(|x| x.id.clone());
+    let index_of = |m: &Model, id: &Option<String>| {
+        id.as_ref().and_then(|id| m.deformers.iter().position(|d| &d.id == id))
+    };
+    let bone_ids: Vec<_> = bones.iter().map(|&b| id_of(model, b)).collect();
+    let top_ids: Vec<_> = tops.iter().map(|&t| id_of(model, t)).collect();
+    let home_id = id_of(model, home);
+    for top in &top_ids {
+        let (Some(t), Some(h)) = (index_of(model, top), index_of(model, &home_id)) else {
+            return refuse;
+        };
+        if edit::set_parent(model, Child::Deformer(t), Some(h)).is_none() {
+            return refuse;
+        }
+    }
+    for (b, id) in bones.iter_mut().zip(&bone_ids) {
+        *b = index_of(model, id).ok_or(BindError::NotBone)?;
+    }
+    // the mesh's binds were taken with the bones outside; bind them again
+    if let Some(s) = model.art_meshes.get_mut(mesh).and_then(|m| m.skin.as_mut()) {
+        s.bind_bones.clear();
+        s.bind_maps.clear();
+    }
+    let parent = bind_parent(model, mesh, bones)?;
+    if parent != model.art_meshes.get(mesh).and_then(|m| m.parent_deformer) {
+        return refuse;
     }
     Ok(())
 }
@@ -415,7 +520,8 @@ pub fn auto_weights(
     values: &[f32],
 ) -> Result<(), BindError> {
     let mut next = model.clone();
-    seat_mesh(&mut next, mesh, bones)?;
+    let mut bones = bones.to_vec();
+    seat_mesh(&mut next, mesh, &mut bones)?;
     // drawn as posed, with no weights of its own in the way
     if let Some(m) = next.art_meshes.get_mut(mesh) {
         m.skin = None;
@@ -776,8 +882,10 @@ pub fn paint_weights(
     if !bones.contains(&bone) {
         bones.push(bone);
     }
+    let at = bones.iter().position(|&b| b == bone).unwrap_or(0);
     let mut next = model.clone();
-    seat_mesh(&mut next, mesh, &bones)?;
+    seat_mesh(&mut next, mesh, &mut bones)?;
+    let bone = bones.get(at).copied().ok_or(BindError::NotBone)?;
     let m = next.art_meshes.get_mut(mesh).ok_or(BindError::NoMesh)?;
     let n = m.vertex_count as usize;
     let mut pairs = pairs_of(m.skin.as_ref(), n);
@@ -1253,16 +1361,47 @@ mod tests {
     }
 
     #[test]
-    fn binding_moves_the_mesh_to_where_the_bones_are_and_keeps_its_place() {
+    fn binding_keeps_the_mesh_in_its_warp_and_brings_root_bones_in() {
         let mut m = model(
-            vec![warp("W"), bone("A", None, (0.0, 0.0), 2.0)],
+            vec![warp("W"), bone("A", None, (0.0, 0.0), 2.0), bone("B", Some(1), (0.0, 2.0), 1.0)],
             vec![mesh(Some(0), vec![0.1, 0.1, 0.2, 0.1, 0.1, 0.2, 0.2, 0.2])],
         );
         let before = edit::rest_puppet(&m).mesh_drawn_positions(0).unwrap();
+        let tip = bone_ends(&edit::rest_puppet(&m), 2).unwrap();
+        auto_weights(&mut m, 0, &[1, 2], 0.5, &[]).unwrap();
+        // the warp still bends the mesh: the bones moved in, not the mesh out
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(0));
+        assert_eq!(m.deformers[1].parent_deformer, Some(0));
+        assert_eq!(m.deformers[2].parent_deformer, Some(1));
+        let rest = edit::rest_puppet(&m);
+        let after = rest.mesh_drawn_positions(0).unwrap();
+        assert!(before.iter().zip(&after).all(|(a, b)| (a - b).abs() < 1e-4));
+        let moved = bone_ends(&rest, 2).unwrap();
+        assert!(dist(tip.0, moved.0) < 1e-4 && dist(tip.1, moved.1) < 1e-4);
+        // painting reaches the same bones after the move
+        assert!(paint_weights(&mut m, 0, 2, &[(0, 1.0)], WeightBrush::Add, 1.0, &[]).unwrap());
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(0));
+        // a mesh at the root still goes in under bones inside a warp
+        let mut m = model(
+            vec![warp("W"), bone("A", Some(0), (0.5, 0.5), 1.0)],
+            vec![mesh(None, vec![0.1, 0.1, 0.2, 0.1, 0.1, 0.2, 0.2, 0.2])],
+        );
+        let before = edit::rest_puppet(&m).mesh_drawn_positions(0).unwrap();
         auto_weights(&mut m, 0, &[1], 0.5, &[]).unwrap();
-        assert_eq!(m.art_meshes[0].parent_deformer, None);
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(0));
         let after = edit::rest_puppet(&m).mesh_drawn_positions(0).unwrap();
         assert!(before.iter().zip(&after).all(|(a, b)| (a - b).abs() < 1e-4));
+        // root bones another mesh leans on stay out, and the warp is kept
+        let mut m = model(
+            vec![warp("W"), bone("A", None, (0.0, 0.0), 2.0)],
+            vec![
+                mesh(Some(0), vec![0.1, 0.1, 0.2, 0.1, 0.1, 0.2, 0.2, 0.2]),
+                mesh(None, QUAD.to_vec()),
+            ],
+        );
+        auto_weights(&mut m, 1, &[1], 0.5, &[]).unwrap();
+        assert_eq!(auto_weights(&mut m, 0, &[1], 0.5, &[]), Err(BindError::OutsideParent));
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(0));
         // bones under different warps have nothing in common
         let mut m = model(
             vec![warp("W"), warp("V"), bone("A", Some(0), (0.5, 0.5), 1.0)],
