@@ -66,6 +66,23 @@ pub(super) enum ParamCmd {
     CopyFormAt(usize, f32, Option<(usize, f32)>),
     /// Paste Form into the keyform at that key.
     PasteFormAt(usize, f32, Option<(usize, f32)>),
+    /// Paste Form mirrored into the keyform at that key, horizontally
+    /// (true) or vertically, across the object's own centre.
+    PasteMirroredAt(usize, f32, Option<(usize, f32)>, bool),
+    /// Flip only the keyform at that key, horizontally (true) or
+    /// vertically, across the object's own centre.
+    FlipKeyAt(usize, f32, Option<(usize, f32)>, bool),
+}
+
+/// What `form_at` does at the key it steps onto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FormOp {
+    Copy,
+    Paste,
+    /// Paste mirrored, horizontally (true) or vertically.
+    PasteMirrored(bool),
+    /// Flip the key, horizontally (true) or vertically.
+    Flip(bool),
 }
 
 /// The Automatic Generation of Four Corner Forms dialog's settings.
@@ -342,6 +359,7 @@ pub(super) fn slider_menu(
         ParamCmd::PasteFormAt(pi, at, None),
         &mut out,
     );
+    mirror_items(ui, on_key, pi, at, None, &mut out);
     ui.separator();
     item(ui, true, crate::i18n::tr("Select"), ParamCmd::Select(pi), &mut out);
     item(ui, can_edit, crate::i18n::tr("Reflect"), ParamCmd::Reflect(pi), &mut out);
@@ -351,6 +369,34 @@ pub(super) fn slider_menu(
     item(ui, can_edit, crate::i18n::tr("Motion Mirroring…"), ParamCmd::Mirror(pi), &mut out);
     item(ui, can_edit, crate::i18n::tr("Extended Interpolation…"), ParamCmd::Curve(pi), &mut out);
     out
+}
+
+/// The key's mirror entries beside Copy / Paste Form: flip only this key,
+/// or paste the copied form mirrored, each horizontally or vertically
+/// (Cubism's Paste Form Special with Invert Coordinates). `other` is the
+/// partner's key on a 2D pad.
+pub(super) fn mirror_items(
+    ui: &mut Ui,
+    on_key: bool,
+    pi: usize,
+    at: f32,
+    other: Option<(usize, f32)>,
+    out: &mut Option<ParamCmd>,
+) {
+    for (label, cmd) in [
+        (crate::i18n::tr("Flip this key horizontally"), ParamCmd::FlipKeyAt(pi, at, other, true)),
+        (crate::i18n::tr("Flip this key vertically"), ParamCmd::FlipKeyAt(pi, at, other, false)),
+        (
+            crate::i18n::tr("Paste form mirrored horizontally"),
+            ParamCmd::PasteMirroredAt(pi, at, other, true),
+        ),
+        (
+            crate::i18n::tr("Paste form mirrored vertically"),
+            ParamCmd::PasteMirroredAt(pi, at, other, false),
+        ),
+    ] {
+        item(ui, on_key, label, cmd, out);
+    }
 }
 
 /// Right-click on a folder header.
@@ -828,8 +874,12 @@ impl EditorUi {
                 self.sel_param = Some(pi);
                 self.delete_key_on_selection();
             }
-            ParamCmd::CopyFormAt(pi, k, other) => self.form_at(pi, k, other, false),
-            ParamCmd::PasteFormAt(pi, k, other) => self.form_at(pi, k, other, true),
+            ParamCmd::CopyFormAt(pi, k, other) => self.form_at(pi, k, other, FormOp::Copy),
+            ParamCmd::PasteFormAt(pi, k, other) => self.form_at(pi, k, other, FormOp::Paste),
+            ParamCmd::PasteMirroredAt(pi, k, other, h) => {
+                self.form_at(pi, k, other, FormOp::PasteMirrored(h));
+            }
+            ParamCmd::FlipKeyAt(pi, k, other, h) => self.form_at(pi, k, other, FormOp::Flip(h)),
             ParamCmd::Select(pi) => {
                 // Cubism's Select: every object with keys on the parameter is
                 // picked at once, meshes in `multi_sel`, warps, rotation

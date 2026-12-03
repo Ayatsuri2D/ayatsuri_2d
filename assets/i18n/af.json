@@ -1765,5 +1765,9 @@
   "Duplicate Deformer Alone": "Dupliseer net die vervormer",
   "A copy beside it with every keyform, without the meshes and deformers inside it": "'n Kopie langsaan met elke sleutelvorm, sonder die meshes en vervormers daarin",
   "Paste Deformers Alone": "Plak net die vervormers",
-  "Only the copied deformers, keyforms and all, without anything under them": "Net die gekopieerde vervormers, met al hul sleutelvorms, sonder enigiets onder hulle"
+  "Only the copied deformers, keyforms and all, without anything under them": "Net die gekopieerde vervormers, met al hul sleutelvorms, sonder enigiets onder hulle",
+  "Flip this key horizontally": "Draai hierdie sleutel horisontaal om",
+  "Flip this key vertically": "Draai hierdie sleutel vertikaal om",
+  "Paste form mirrored horizontally": "Plak vorm horisontaal gespieël",
+  "Paste form mirrored vertically": "Plak vorm vertikaal gespieël"
 }

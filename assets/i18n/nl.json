@@ -1765,5 +1765,9 @@
   "Duplicate Deformer Alone": "Alleen deformer dupliceren",
   "A copy beside it with every keyform, without the meshes and deformers inside it": "Een kopie ernaast met elke keyform, zonder de meshes en deformers erin",
   "Paste Deformers Alone": "Alleen deformers plakken",
-  "Only the copied deformers, keyforms and all, without anything under them": "Alleen de gekopieerde deformers, met al hun keyforms, zonder wat eronder zit"
+  "Only the copied deformers, keyforms and all, without anything under them": "Alleen de gekopieerde deformers, met al hun keyforms, zonder wat eronder zit",
+  "Flip this key horizontally": "Deze sleutel horizontaal spiegelen",
+  "Flip this key vertically": "Deze sleutel verticaal spiegelen",
+  "Paste form mirrored horizontally": "Vorm horizontaal gespiegeld plakken",
+  "Paste form mirrored vertically": "Vorm verticaal gespiegeld plakken"
 }

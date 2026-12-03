@@ -1765,5 +1765,9 @@
   "Duplicate Deformer Alone": "デフォーマのみ複製",
   "A copy beside it with every keyform, without the meshes and deformers inside it": "すべてのキーフォームを持つコピーを隣に作ります。中のアートメッシュとデフォーマは含みません",
   "Paste Deformers Alone": "デフォーマのみ貼り付け",
-  "Only the copied deformers, keyforms and all, without anything under them": "コピーしたデフォーマだけをキーフォームごと貼り付けます。その下にあるものは含みません"
+  "Only the copied deformers, keyforms and all, without anything under them": "コピーしたデフォーマだけをキーフォームごと貼り付けます。その下にあるものは含みません",
+  "Flip this key horizontally": "このキーを左右反転",
+  "Flip this key vertically": "このキーを上下反転",
+  "Paste form mirrored horizontally": "フォームを左右反転して貼り付け",
+  "Paste form mirrored vertically": "フォームを上下反転して貼り付け"
 }

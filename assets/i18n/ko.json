@@ -1765,5 +1765,9 @@
   "Duplicate Deformer Alone": "디포머만 복제",
   "A copy beside it with every keyform, without the meshes and deformers inside it": "모든 키폼을 가진 복사본을 옆에 만듭니다. 안의 아트메시와 디포머는 포함하지 않습니다",
   "Paste Deformers Alone": "디포머만 붙여넣기",
-  "Only the copied deformers, keyforms and all, without anything under them": "복사한 디포머만 키폼과 함께 붙여넣습니다. 그 아래의 것은 포함하지 않습니다"
+  "Only the copied deformers, keyforms and all, without anything under them": "복사한 디포머만 키폼과 함께 붙여넣습니다. 그 아래의 것은 포함하지 않습니다",
+  "Flip this key horizontally": "이 키 좌우 반전",
+  "Flip this key vertically": "이 키 상하 반전",
+  "Paste form mirrored horizontally": "폼을 좌우 반전하여 붙여넣기",
+  "Paste form mirrored vertically": "폼을 상하 반전하여 붙여넣기"
 }

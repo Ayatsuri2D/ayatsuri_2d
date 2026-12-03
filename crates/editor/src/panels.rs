@@ -2369,6 +2369,10 @@ pub(crate) const KEY_ACTIONS: &[(&str, &str, &str, egui::Modifiers, egui::Key)] 
         ("Edit", "search", "Search", C, K::F),
         ("Edit", "copy-form", "Copy form", CS, K::C),
         ("Edit", "paste-form", "Paste form", CS, K::V),
+        ("Edit", "flip-key-h", "Flip this key horizontally", N, K::F35),
+        ("Edit", "flip-key-v", "Flip this key vertically", N, K::F35),
+        ("Edit", "paste-form-mirror-h", "Paste form mirrored horizontally", N, K::F35),
+        ("Edit", "paste-form-mirror-v", "Paste form mirrored vertically", N, K::F35),
         ("Edit", "blend-form", "Blend form", CS, K::B),
         ("Modeling", "revert-original", "Revert to Original", N, K::F35),
         ("Modeling", "update-original", "Update Original Shape", N, K::F35),
@@ -4908,6 +4912,11 @@ fn combined_pad(
             actions.push(ParamAction::Cmd(ParamCmd::PasteFormAt(pa, ka, Some((pb, kb)))));
             ui.close();
         }
+        let mut mirror = None;
+        param_menu::mirror_items(ui, on_key, pa, ka, Some((pb, kb)), &mut mirror);
+        if let Some(c) = mirror {
+            actions.push(ParamAction::Cmd(c));
+        }
         ui.separator();
         if ui.button(crate::i18n::tr("Reset both")).clicked() {
             let da = s.puppet.model().parameters.get(pa).map(|p| p.default).unwrap_or(0.0);
@@ -5951,6 +5960,37 @@ mod key_cmd_tests {
         assert_eq!(m.positions, vec![2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
         // and the slider is where it was
         assert_eq!(ed.session.as_ref().unwrap().puppet.value(0), 0.5);
+    }
+
+    #[test]
+    fn mirrored_paste_is_paste_then_flip_and_flipping_a_key_leaves_the_rest() {
+        // the default form (key 0) sits at x = 0: that is the mirror line
+        let mut ed = editor();
+        ed.run_param_cmd(ParamCmd::CopyFormAt(0, 1.0, None));
+        let depth = ed.session.as_ref().unwrap().undo_depth();
+        ed.run_param_cmd(ParamCmd::PasteMirroredAt(0, -1.0, None, true));
+        assert_eq!(mesh(&ed).positions, vec![-2.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+        assert_eq!(ed.session.as_ref().unwrap().undo_depth(), depth + 1, "one undo step");
+        let mut plain = editor();
+        plain.run_param_cmd(ParamCmd::CopyFormAt(0, 1.0, None));
+        plain.run_param_cmd(ParamCmd::PasteFormAt(0, -1.0, None));
+        plain.run_param_cmd(ParamCmd::FlipKeyAt(0, -1.0, None, true));
+        assert_eq!(mesh(&plain).positions, mesh(&ed).positions);
+        // into the default key too, whose form is the mirror line itself
+        ed.run_param_cmd(ParamCmd::PasteMirroredAt(0, 0.0, None, false));
+        plain.run_param_cmd(ParamCmd::PasteFormAt(0, 0.0, None));
+        plain.run_param_cmd(ParamCmd::FlipKeyAt(0, 0.0, None, false));
+        assert_eq!(mesh(&plain).positions, mesh(&ed).positions);
+        // flipping the key at 1 alone: the keys at -1 and 0 stay
+        let mut ed = editor();
+        let depth = ed.session.as_ref().unwrap().undo_depth();
+        ed.run_param_cmd(ParamCmd::FlipKeyAt(0, 1.0, None, true));
+        assert_eq!(mesh(&ed).positions, vec![-1.0, 0.0, 0.0, 0.0, -2.0, 0.0]);
+        assert_eq!(ed.session.as_ref().unwrap().undo_depth(), depth + 1, "one undo step");
+        // and twice gives it back, the slider where it was
+        ed.run_param_cmd(ParamCmd::FlipKeyAt(0, 1.0, None, true));
+        assert_eq!(mesh(&ed).positions, vec![-1.0, 0.0, 0.0, 0.0, 2.0, 0.0]);
+        assert_eq!(ed.session.as_ref().unwrap().puppet.value(0), 0.0);
     }
 
     #[test]
