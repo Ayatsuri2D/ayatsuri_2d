@@ -1761,5 +1761,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n} 个对象在这些参数上已有关键帧；其关键形状将被替换。",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "默认关键帧为正面且形状不变。结果是普通关键形状，之后可编辑每个关键帧；再次更新会从正面重新写入。",
   "Update keyforms": "更新关键形状",
-  "3D rotation pivot: drag to move": "3D 旋转中心点：拖动可移动"
+  "3D rotation pivot: drag to move": "3D 旋转中心点：拖动可移动",
+  "Duplicate Deformer Alone": "仅复制变形器",
+  "A copy beside it with every keyform, without the meshes and deformers inside it": "在旁边创建带有所有关键形态的副本，不含其中的图形网格和变形器",
+  "Paste Deformers Alone": "仅粘贴变形器",
+  "Only the copied deformers, keyforms and all, without anything under them": "只粘贴复制的变形器及其关键形态，不含其下的任何内容"
 }

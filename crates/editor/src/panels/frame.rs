@@ -363,6 +363,11 @@ impl EditorUi {
                         self.paste_meshes(&ctx, &clip);
                     }
                 }
+                Some(ClipCmd::PasteAlone) => {
+                    if let Some(clip) = self.mesh_clip.as_ref().and_then(|c| c.deformers_alone()) {
+                        self.paste_meshes(&ctx, &clip);
+                    }
+                }
                 None => {
                     if let Some(clip) = pasted {
                         self.paste_meshes(&ctx, &clip);
@@ -707,6 +712,36 @@ impl EditorUi {
                             self.mesh_clip_cmd = Some(ClipCmd::Paste);
                         }
                         ui.close();
+                    }
+                    // the copied deformers without what came along under them
+                    let defs_copied = self.mesh_clip.as_ref().is_some_and(|c| !c.deformers.is_empty());
+                    if ui
+                        .add_enabled(
+                            !editing && defs_copied && self.session.is_some(),
+                            egui::Button::new(crate::i18n::tr("Paste Deformers Alone")),
+                        )
+                        .on_hover_text(crate::i18n::tr(
+                            "Only the copied deformers, keyforms and all, without anything under them",
+                        ))
+                        .clicked()
+                    {
+                        self.mesh_clip_cmd = Some(ClipCmd::PasteAlone);
+                        ui.close();
+                    }
+                    let picked = def_group(self.selected, &self.def_pick);
+                    if ui
+                        .add_enabled(
+                            !editing && !picked.is_empty(),
+                            egui::Button::new(crate::i18n::tr("Duplicate Deformer Alone")),
+                        )
+                        .on_hover_text(crate::i18n::tr(
+                            "A copy beside it with every keyform, without the meshes and deformers inside it",
+                        ))
+                        .clicked()
+                        && let Some(&d) = picked.first()
+                    {
+                        ui.close();
+                        self.run_def_cmd(DefCmd::DuplicateAlone(d));
                     }
                 });
                 ui.menu_button(crate::i18n::tr("View"), |ui| {

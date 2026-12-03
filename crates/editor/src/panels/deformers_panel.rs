@@ -453,6 +453,17 @@ impl EditorUi {
                         def_cmd = Some(DefCmd::Division(i));
                         ui.close();
                     }
+                    if !s.puppet.model().deformers.get(i).is_some_and(|d| d.kind.is_bone())
+                        && ui
+                            .button(crate::i18n::tr("Duplicate Deformer Alone"))
+                            .on_hover_text(crate::i18n::tr(
+                                "A copy beside it with every keyform, without the meshes and deformers inside it",
+                            ))
+                            .clicked()
+                    {
+                        def_cmd = Some(DefCmd::DuplicateAlone(i));
+                        ui.close();
+                    }
                     if ui
                         .button(crate::i18n::tr("Delete"))
                         .on_hover_text(crate::i18n::tr(
@@ -860,6 +871,7 @@ impl EditorUi {
                 let meshes = self.mesh_pick_with(mi);
                 self.delete_meshes(meshes);
             }
+            DefCmd::DuplicateAlone(i) => self.duplicate_deformers_alone(i),
             DefCmd::Delete(i) => {
                 // a deformer in the pick deletes the whole pick, last first
                 // so the earlier indices hold, as one undo step
@@ -897,6 +909,48 @@ impl EditorUi {
                 }
             }
         }
+    }
+
+    /// Copy deformer `i`, or the whole pick when it is in it, each beside
+    /// its original with every keyform and none of what is under it, as one
+    /// undo step. Each copy is named after its original with " copy", and
+    /// the copies are picked after.
+    pub(super) fn duplicate_deformers_alone(&mut self, i: usize) {
+        let group = def_group(self.selected, &self.def_pick);
+        let mut from = if group.contains(&i) { group } else { vec![i] };
+        from.sort_unstable();
+        let Some(s) = &mut self.session else { return };
+        let names: Vec<String> = from.iter().map(|&d| s.deformer_name(d)).collect();
+        let mut made: Vec<usize> = Vec::new();
+        if !s.edit(|m| {
+            for &d in &from {
+                made.extend(ayatsuri_core::edit::duplicate_deformer_alone(m, d));
+            }
+            !made.is_empty()
+        }) {
+            log::warn!("only warp and rotation deformers duplicate alone");
+            return;
+        }
+        let n = s.puppet.model().deformers.len();
+        if s.deformer_names.len() < n {
+            s.deformer_names.resize(n, String::new());
+        }
+        // a bone in the pick makes no copy: names go with the ones that did
+        let copied: Vec<&String> = from
+            .iter()
+            .zip(&names)
+            .filter(|&(&d, _)| !s.puppet.model().deformers.get(d).is_some_and(|x| x.kind.is_bone()))
+            .map(|(_, name)| name)
+            .collect();
+        for (&c, name) in made.iter().zip(&copied) {
+            if let Some(slot) = s.deformer_names.get_mut(c) {
+                *slot = crate::i18n::trf("{name} copy", &[("name", name)]).to_string();
+            }
+        }
+        log::info!("duplicated deformer(s) alone: {}", names.join(", "));
+        self.selected = made.first().map(|&d| Sel::Deformer(d));
+        self.def_pick = made;
+        self.multi_sel.clear();
     }
 
     /// The meshes that reach past their own art on the atlas (Mesh Edit
@@ -1154,5 +1208,44 @@ impl EditorUi {
             self.pts = point_edit::PointState::default();
             log::info!("deformer {i}: divisions now {cols}x{rows}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ayatsuri_core::edit::{NewDeformer, create_deformer};
+
+    #[test]
+    fn a_deformer_duplicates_alone_and_the_copy_is_picked() {
+        let ctx = egui::Context::default();
+        let mut s = Session::create(&ctx, "t".into(), String::new(), Model::new()).unwrap();
+        s.edit(|m| {
+            let warp = NewDeformer::Warp { rows: 2, cols: 2 };
+            let w = create_deformer(m, warp, &[], None, (0.0, 0.0, 1.0, 1.0), None, "W".into());
+            let bone = ayatsuri_core::bone_edit::create_bone(
+                m,
+                None,
+                None,
+                (0.0, 0.0),
+                (0.0, 1.0),
+                "A".into(),
+            );
+            w.is_some() && bone.is_some()
+        });
+        s.deformer_names[0] = "Face".into();
+        let mut ed = EditorUi::new();
+        ed.session = Some(s);
+        // the pick holds the warp and a bone: only the warp makes a copy
+        ed.selected = Some(Sel::Deformer(0));
+        ed.def_pick = vec![0, 1];
+        ed.run_def_cmd(DefCmd::DuplicateAlone(0));
+        let s = ed.session.as_ref().unwrap();
+        let model = s.puppet.model();
+        assert_eq!(model.deformers.len(), 3);
+        assert_eq!(model.deformers[2].id, "W_copy");
+        assert_eq!(s.deformer_name(2), "Face copy");
+        assert_eq!(ed.selected, Some(Sel::Deformer(2)));
+        assert_eq!(ed.def_pick, vec![2]);
     }
 }
