@@ -21,6 +21,7 @@ mod deformers_panel;
 mod dialogs;
 mod dock_panels;
 mod edit_actions;
+mod eye_paint;
 mod frame;
 mod home;
 mod inspector;
@@ -642,6 +643,10 @@ pub struct EditorUi {
     last_autosave: std::time::Instant,
     /// Folded folders in the Parts palette.
     part_collapsed: std::collections::HashSet<usize>,
+    /// The Parts palette's eye column, with its drag painting.
+    part_eyes: eye_paint::EyePaint,
+    /// The Deformer palette's eye column, with its drag painting.
+    def_eyes: eye_paint::EyePaint,
     new_param: Option<ParamNew>,
     new_folder: Option<String>,
     /// Cubism's New Part dialog, while it is open.
@@ -1889,6 +1894,8 @@ impl Default for EditorUi {
             mesh_locked: std::collections::HashSet::new(),
 
             part_collapsed: std::collections::HashSet::new(),
+            part_eyes: Default::default(),
+            def_eyes: Default::default(),
             crash: None,
             last_autosave: std::time::Instant::now(),
             new_param: None,
@@ -3330,6 +3337,8 @@ fn parts_mesh_row(
     hover: &mut Option<Sel>,
     drag_ok: bool,
     rename_sc: &str,
+    eyes: &mut eye_paint::EyePaint,
+    ptr: eye_paint::EyePointer,
 ) -> egui::Response {
     let (rect, resp) =
         ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::click_and_drag());
@@ -3347,15 +3356,9 @@ fn parts_mesh_row(
     }
     let mesh_on = s.mesh_shown.get(mi).copied().unwrap_or(true);
     let eye = Rect::from_min_size(rect.min, vec2(18.0, 16.0));
-    paint_eye(ui, eye, mesh_on, mesh_on && parent_effective);
-    let eresp = ui.interact(eye, egui::Id::new(("mesh-eye", mi)), Sense::click());
-    if eresp.clicked() {
-        let now = !mesh_on;
-        if let Some(f) = s.mesh_shown.get_mut(mi) {
-            *f = now;
-        }
-        s.puppet.set_mesh_visible(mi, now);
-        s.dirty = true;
+    let key = eye_paint::EyeKey::Mesh(mi);
+    if let Some(on) = eyes.eye(ui, eye, key, mesh_on, mesh_on && parent_effective, ptr) {
+        eye_paint::set_eye(s, key, on);
     }
     let x = rect.min.x + x_off;
     ui.painter().circle_filled(pos2(x, rect.center().y), 2.0, theme::pal().text_faint);
