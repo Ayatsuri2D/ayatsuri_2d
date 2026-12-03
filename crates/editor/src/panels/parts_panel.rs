@@ -51,6 +51,8 @@ impl EditorUi {
             self.open_new_part(take);
         }
         let rename_sc = self.sc("rename");
+        let ptr = eye_paint::EyePointer::read(ui);
+        self.part_eyes.begin(ptr);
         let Some(s) = &mut self.session else { return };
         let query = self.part_search.trim().to_lowercase();
         let searching = !query.is_empty();
@@ -191,6 +193,8 @@ impl EditorUi {
                             &mut self.palette_hover,
                             dnd,
                             &rename_sc,
+                            &mut self.part_eyes,
+                            ptr,
                         );
                         if dnd {
                             palette_drop_target(ui, &resp, row, false, &mut drop_cmd);
@@ -218,15 +222,9 @@ impl EditorUi {
                 }
                 let effective = shown && ancestors_shown(s, parent);
                 let eye = Rect::from_min_size(rect.min, vec2(18.0, 18.0));
-                paint_eye(ui, eye, shown, effective);
-                let eresp = ui.interact(eye, egui::Id::new(("part-eye", i)), Sense::click());
-                if eresp.clicked() {
-                    let now = !shown;
-                    if let Some(f) = s.part_shown.get_mut(i) {
-                        *f = now;
-                    }
-                    s.puppet.set_part_opacity(i, if now { 1.0 } else { 0.0 });
-                    s.dirty = true;
+                let key = eye_paint::EyeKey::Part(i);
+                if let Some(on) = self.part_eyes.eye(ui, eye, key, shown, effective, ptr) {
+                    eye_paint::set_eye(s, key, on);
                 }
                 let ring = pos2(rect.min.x + 27.0, rect.center().y);
                 ui.painter().circle_stroke(ring, 4.0, Stroke::new(1.2, theme::pal().key_ring));
@@ -445,6 +443,7 @@ impl EditorUi {
                 self.selected_glue = None;
             }
         });
+        self.part_eyes.end(ptr);
         if let Some((what, to)) = drop_cmd {
             self.palette_move(what, to);
         }

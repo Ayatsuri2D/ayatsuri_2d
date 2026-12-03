@@ -19,6 +19,8 @@ impl EditorUi {
         let mut def_mesh_click: Option<usize> = None;
         // every row top to bottom, deformers (true) and meshes
         let mut all_rows: Vec<(bool, usize)> = Vec::new();
+        let ptr = eye_paint::EyePointer::read(ui);
+        self.def_eyes.begin(ptr);
         let Some(s) = &mut self.session else {
             ui.weak(crate::i18n::tr("No model loaded."));
             return;
@@ -177,6 +179,13 @@ impl EditorUi {
                         if !all.is_empty() && all.iter().all(|b| picked_defs.contains(b)) {
                             paint_picked_row(ui, rect);
                         }
+                        // the folder's eye hides or shows all its bones
+                        let key = eye_paint::EyeKey::Folder(fi);
+                        let on = eye_paint::eye_state(s, key);
+                        let eye = Rect::from_min_size(rect.min, vec2(18.0, 18.0));
+                        if let Some(now) = self.def_eyes.eye(ui, eye, key, on, on, ptr) {
+                            eye_paint::set_eye(s, key, now);
+                        }
                         let x = rect.min.x + 48.0 + dep as f32 * 14.0;
                         let caret = Rect::from_center_size(
                             pos2(x - 10.0, rect.center().y),
@@ -274,15 +283,9 @@ impl EditorUi {
                 def_drop_target(ui, &resp, Some(i), row_parent, open, &mut def_cmd);
                 let shown = s.deformer_shown.get(i).copied().unwrap_or(true);
                 let eye = Rect::from_min_size(rect.min, vec2(18.0, 18.0));
-                paint_eye(ui, eye, shown, shown);
-                let eresp = ui.interact(eye, egui::Id::new(("def-eye", i)), Sense::click());
-                if eresp.clicked() {
-                    let now = !shown;
-                    if let Some(f) = s.deformer_shown.get_mut(i) {
-                        *f = now;
-                    }
-                    s.puppet.set_deformer_visible(i, now);
-                    s.dirty = true;
+                let key = eye_paint::EyeKey::Deformer(i);
+                if let Some(now) = self.def_eyes.eye(ui, eye, key, shown, shown, ptr) {
+                    eye_paint::set_eye(s, key, now);
                 }
                 // the lock column keeps canvas drags off a deformer
                 let locked = self.def_locked.contains(&i);
@@ -535,6 +538,16 @@ impl EditorUi {
                     if self.selected == Some(Sel::Mesh(mi)) || self.multi_sel.contains(&mi) {
                         paint_picked_row(ui, rect);
                     }
+                    // a mesh under a deformer has its eye too, as in the
+                    // Parts palette; hiding the deformer greys it
+                    let key = eye_paint::EyeKey::Mesh(mi);
+                    let mesh_on = eye_paint::eye_state(s, key);
+                    let eye = Rect::from_min_size(rect.min, vec2(18.0, 15.0));
+                    if let Some(now) =
+                        self.def_eyes.eye(ui, eye, key, mesh_on, mesh_on && shown, ptr)
+                    {
+                        eye_paint::set_eye(s, key, now);
+                    }
                     let x = rect.min.x + 62.0 + dep as f32 * 14.0;
                     ui.painter().circle_filled(
                         pos2(x, rect.center().y),
@@ -668,6 +681,7 @@ impl EditorUi {
                 }
             });
         });
+        self.def_eyes.end(ptr);
         if def_double {
             self.deselect_all();
         } else if let Some(i) = def_click {
