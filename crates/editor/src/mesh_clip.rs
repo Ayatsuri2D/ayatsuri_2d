@@ -271,6 +271,24 @@ impl ClipFile {
         format!("{MARK}\n{}", serde_json::to_string(self).unwrap_or_default())
     }
 
+    /// Only the copied deformers that head their copied branch (the ones
+    /// whose parent was not copied along), without the deformers and art
+    /// meshes that came along under them; `None` when no deformer was
+    /// copied.
+    pub(crate) fn deformers_alone(&self) -> Option<Self> {
+        let copied: Vec<&str> = self.deformers.iter().map(|c| c.deformer.id.as_str()).collect();
+        let deformers: Vec<ClipDeformer> = self
+            .deformers
+            .iter()
+            .filter(|c| c.parent.as_deref().is_none_or(|p| !copied.contains(&p)))
+            .cloned()
+            .collect();
+        if deformers.is_empty() {
+            return None;
+        }
+        Some(Self { project: self.project.clone(), deformers, meshes: Vec::new() })
+    }
+
     /// Back from clipboard text, if it is ours.
     pub(crate) fn from_text(text: &str) -> Option<Self> {
         let json = text.strip_prefix(MARK)?.trim_start();
@@ -604,5 +622,19 @@ mod tests {
         let mut p = ayatsuri_core::Puppet::new(model.clone());
         p.update();
         assert_eq!(p.mesh_drawn_positions(orig), p.mesh_drawn_positions(mi));
+
+        // pasted alone: the deformer comes without its mesh
+        let alone = clip.deformers_alone().unwrap();
+        assert_eq!((alone.deformers.len(), alone.meshes.len()), (1, 0));
+        let meshes = s.puppet.model().art_meshes.len();
+        let pasted = paste(&mut s, &ctx, &alone).unwrap();
+        let model = s.puppet.model();
+        assert!(pasted.meshes.is_empty());
+        assert_eq!((model.deformers.len(), model.art_meshes.len()), (3, meshes));
+        let (d, _) = pasted.deformers[0];
+        assert_eq!(model.deformers[d].id, "HairWarp_copy2");
+        assert!(model.art_meshes.iter().all(|a| a.parent_deformer != Some(d as u32)));
+        // meshes alone on the clipboard: nothing to paste alone
+        assert!(copy(&s, &[0]).deformers_alone().is_none());
     }
 }

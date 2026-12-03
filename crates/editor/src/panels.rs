@@ -308,6 +308,14 @@ fn canvas_menu_items(ui: &mut Ui, mc: &MenuCtx, out: &mut Option<CanvasCmd>) {
                 CanvasCmd::Def(DefCmd::Division(d)),
             );
         }
+        menu_item(
+            ui,
+            out,
+            true,
+            "Duplicate Deformer Alone",
+            String::new(),
+            CanvasCmd::Def(DefCmd::DuplicateAlone(d)),
+        );
         menu_item(ui, out, true, "Delete", String::new(), CanvasCmd::Def(DefCmd::Delete(d)));
         ui.separator();
         return;
@@ -971,6 +979,9 @@ enum ClipCmd {
     Cut,
     Copy,
     Paste,
+    /// Paste only the copied deformers that head their copied branch,
+    /// without the meshes and deformers that came along under them.
+    PasteAlone,
 }
 
 /// One vertex being dragged in mesh edit mode. The parent-space offset is
@@ -1565,6 +1576,9 @@ enum DefCmd {
     /// Flip this art mesh (with the pick it is in), horizontally or not.
     FlipMesh(usize, bool),
     Delete(usize),
+    /// Copy this deformer (with the pick it is in) beside itself, keyforms
+    /// and all, without what is under it.
+    DuplicateAlone(usize),
     /// Delete this art mesh (with the rest of the pick when it is in it).
     DeleteMesh(usize),
     /// Pick this art mesh's clipping masks on the canvas.

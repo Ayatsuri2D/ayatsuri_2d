@@ -1760,5 +1760,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n} voorwerp(e) het reeds sleutels op hierdie parameters; die sleutelvorms daarop sal vervang word.",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "Die verstek-sleutel is die voorkant en behou sy vorm. Die resultaat is gewone sleutelvorms, so elke sleutel kan agterna gewysig word; weer opdateer herskryf hulle van die voorkant af.",
   "Update keyforms": "Werk sleutelvorms by",
-  "3D rotation pivot: drag to move": "3D-draaipunt: sleep om te verskuif"
+  "3D rotation pivot: drag to move": "3D-draaipunt: sleep om te verskuif",
+  "Duplicate Deformer Alone": "Dupliseer net die vervormer",
+  "A copy beside it with every keyform, without the meshes and deformers inside it": "'n Kopie langsaan met elke sleutelvorm, sonder die meshes en vervormers daarin",
+  "Paste Deformers Alone": "Plak net die vervormers",
+  "Only the copied deformers, keyforms and all, without anything under them": "Net die gekopieerde vervormers, met al hul sleutelvorms, sonder enigiets onder hulle"
 }

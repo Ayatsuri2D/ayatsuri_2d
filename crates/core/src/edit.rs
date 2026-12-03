@@ -1412,6 +1412,41 @@ pub fn delete_deformer(model: &mut Model, deformer: usize) -> bool {
     })
 }
 
+/// Copy one warp or rotation deformer without anything under it: the copy
+/// keeps its binding, every keyform, its opacity and colour pools and its
+/// blend shapes, sits under the same parent deformer and part, and gets a
+/// fresh id (the original's with `_copy`, numbered when taken). Its meshes
+/// and child deformers stay with the original. It goes last, after its
+/// parent, so deformers stay parents first and nothing that points at a
+/// deformer by index moves. Gives back the copy's index; a bone, or an
+/// index out of range, gives back `None`.
+pub fn duplicate_deformer_alone(model: &mut Model, deformer: usize) -> Option<usize> {
+    let d = model.deformers.get(deformer)?;
+    if matches!(d.kind, DeformerKind::Bone(_)) {
+        return None;
+    }
+    let mut copy = d.clone();
+    let base = format!("{}_copy", d.id);
+    let mut id = base.clone();
+    let mut n = 2;
+    while model.deformers.iter().any(|x| x.id == id) {
+        id = format!("{base}{n}");
+        n += 1;
+    }
+    // its original shape comes along under the new id
+    let shape =
+        model.original_shapes.iter().find(|s| s.deformer && s.id == d.id).cloned().map(|mut s| {
+            s.id.clone_from(&id);
+            s
+        });
+    copy.id = id;
+    model.deformers.push(copy);
+    if let Some(s) = shape {
+        model.original_shapes.push(s);
+    }
+    Some(model.deformers.len() - 1)
+}
+
 /// Delete art meshes. Glues that hold one of them go too; other meshes
 /// stop clipping by them; draw order groups lose their items (and every
 /// group above counts one mesh fewer). References past them shift down.
@@ -6445,5 +6480,71 @@ mod tests {
             let grid_after = rest_puppet(&m).warp_grid(warp).unwrap().0.to_vec();
             assert_ne!(grid_before, grid_after, "the warp itself flipped");
         }
+    }
+
+    #[test]
+    fn a_deformer_duplicates_alone_with_its_keyforms() {
+        let mut m = test_model();
+        let warp = create_warp_deformer(&mut m, &[0], 2, 2, "W".into()).unwrap();
+        let rot = create_rotation_deformer(&mut m, &[0], Some((0.3, 0.1)), "R".into()).unwrap();
+        assert_eq!(m.deformers[rot].parent_deformer, Some(warp as u32));
+        // keys on the warp, and its second keyform pulled to the right
+        assert!(add_keys(&mut m, Target::Deformer(warp), 1, &[0.0, 1.0]));
+        let DeformerKind::Warp(w) = &mut m.deformers[warp].kind else { panic!("not a warp") };
+        let half = w.positions.len() / 2;
+        for x in w.positions[half..].iter_mut().step_by(2) {
+            *x += 0.5;
+        }
+        m.original_shapes.push(ayatsuri_format::model::OriginalShape {
+            id: "W".into(),
+            deformer: true,
+            ..Default::default()
+        });
+        let before = x_at(&m, 0.5, 1.0);
+        let (n, meshes) = (m.deformers.len(), m.art_meshes.len());
+
+        let c = duplicate_deformer_alone(&mut m, warp).unwrap();
+        assert_eq!((m.deformers.len(), m.art_meshes.len()), (n + 1, meshes));
+        assert_eq!(m.deformers[c].id, "W_copy");
+        let (a, b) = (&m.deformers[warp], &m.deformers[c]);
+        assert_eq!(b.parent_deformer, a.parent_deformer);
+        assert_eq!(b.parent_part, a.parent_part);
+        assert_eq!(b.binding.axes.len(), a.binding.axes.len());
+        for (x, y) in a.binding.axes.iter().zip(&b.binding.axes) {
+            assert_eq!((x.parameter, &x.keys), (y.parameter, &y.keys));
+        }
+        let (DeformerKind::Warp(wa), DeformerKind::Warp(wb)) = (&a.kind, &b.kind) else {
+            panic!("not warps")
+        };
+        assert_eq!(wa.positions, wb.positions);
+        assert_eq!(a.multiply, b.multiply);
+        assert_eq!(a.screen, b.screen);
+        assert_eq!(a.blend_shapes.len(), b.blend_shapes.len());
+        assert!(m.original_shapes.iter().any(|s| s.deformer && s.id == "W_copy"));
+        // nothing under the copy; the original keeps its own
+        assert!(m.art_meshes.iter().all(|x| x.parent_deformer != Some(c as u32)));
+        assert!(m.deformers.iter().all(|x| x.parent_deformer != Some(c as u32)));
+        assert_eq!(m.deformers[rot].parent_deformer, Some(warp as u32));
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(rot as u32));
+        // the puppet still evaluates, drawn as before
+        let after = x_at(&m, 0.5, 1.0);
+        assert!((before - after).abs() < 1e-5, "{before} vs {after}");
+
+        // a rotation copies beside it, under the same warp; a second copy
+        // of the warp gets a numbered id
+        let rc = duplicate_deformer_alone(&mut m, rot).unwrap();
+        assert_eq!(m.deformers[rc].id, "R_copy");
+        assert_eq!(m.deformers[rc].parent_deformer, Some(warp as u32));
+        assert_eq!(m.art_meshes[0].parent_deformer, Some(rot as u32));
+        let c2 = duplicate_deformer_alone(&mut m, warp).unwrap();
+        assert_eq!(m.deformers[c2].id, "W_copy2");
+        assert!(duplicate_deformer_alone(&mut m, 99).is_none());
+        // parents first still
+        for (i, d) in m.deformers.iter().enumerate() {
+            assert!(d.parent_deformer.is_none_or(|p| (p as usize) < i));
+        }
+        let mut p = Puppet::new(m.clone());
+        p.update();
+        assert!(p.drawables().all(|d| d.positions.iter().all(|v| v.is_finite())));
     }
 }

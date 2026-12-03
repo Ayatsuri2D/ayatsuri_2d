@@ -1760,5 +1760,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n}개의 오브젝트에 이미 이 파라미터의 키가 있습니다. 해당 키폼은 대체됩니다.",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "기본 키가 정면이며 형태가 유지됩니다. 결과는 일반 키폼이므로 이후 각 키를 편집할 수 있습니다. 다시 업데이트하면 정면 기준으로 다시 씁니다.",
   "Update keyforms": "키폼 업데이트",
-  "3D rotation pivot: drag to move": "3D 회전 중심점: 드래그하여 이동"
+  "3D rotation pivot: drag to move": "3D 회전 중심점: 드래그하여 이동",
+  "Duplicate Deformer Alone": "디포머만 복제",
+  "A copy beside it with every keyform, without the meshes and deformers inside it": "모든 키폼을 가진 복사본을 옆에 만듭니다. 안의 아트메시와 디포머는 포함하지 않습니다",
+  "Paste Deformers Alone": "디포머만 붙여넣기",
+  "Only the copied deformers, keyforms and all, without anything under them": "복사한 디포머만 키폼과 함께 붙여넣습니다. 그 아래의 것은 포함하지 않습니다"
 }
