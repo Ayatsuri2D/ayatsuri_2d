@@ -5734,6 +5734,32 @@ mod key_cmd_tests {
         assert!(!targets.contains(&Target::Deformer(loose)));
     }
 
+    /// Select on a parameter nothing is keyed on shows a notice and keeps
+    /// the selection as it was instead of emptying it.
+    #[test]
+    fn select_on_an_unkeyed_parameter_shows_a_notice() {
+        let mut ed = editor();
+        let pi = {
+            let s = ed.session.as_mut().unwrap();
+            let mut pi = 0;
+            s.edit(|m| {
+                let mut p = m.parameters[0].clone();
+                p.id = "ParamUnused".into();
+                m.parameters.push(p);
+                pi = m.parameters.len() - 1;
+                true
+            });
+            pi
+        };
+        ed.selected = Some(Sel::Mesh(0));
+        ed.multi_sel = vec![0];
+        ed.notice = None;
+        ed.run_param_cmd(param_menu::ParamCmd::Select(pi));
+        assert_eq!(ed.selected, Some(Sel::Mesh(0)));
+        assert_eq!(ed.multi_sel, vec![0]);
+        assert!(ed.notice.is_some());
+    }
+
     #[test]
     fn a_replicated_blend_shape_is_still_a_blend_shape() {
         let mut ed = editor();
