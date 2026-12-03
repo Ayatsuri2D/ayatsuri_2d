@@ -6,7 +6,9 @@
   and choose Select: every art mesh, warp deformer, rotation deformer and
   bone keyed on that parameter is picked at once, outlined on the canvas
   and highlighted in the Deformer palette, like Cubism's Select. Before,
-  only the meshes were picked and the deformers were left out.
+  only the meshes were picked and the deformers were left out. When
+  nothing is keyed on the parameter, a short notice says so and the
+  current selection stays as it was.
 - **3D Rotation Expression.** Modeling > Parameter > 3D Rotation
   Expression… (Cubism 5.1's tool of the same name) registers the selected
   meshes, warps and rotation deformers, maps an X and/or a Y parameter,

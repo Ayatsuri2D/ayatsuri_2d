@@ -1307,6 +1307,7 @@
   "Click an art mesh to edit it.": "Klik op 'n art mesh om dit te wysig.",
   "Select Layer": "Kies laag",
   "Select the objects keyed on this parameter first.": "Kies eers die voorwerpe met sleutels op hierdie parameter.",
+  "Nothing has keys on this parameter.": "Niks het sleutels op hierdie parameter nie.",
   "Batch Reflect": "Groepsgewys omkeer",
   "Batch Reflect…": "Groepsgewys omkeer…",
   "The key values of the ticked parameters turn around across their range, on every object keyed on them.": "Die sleutelwaardes van die gemerkte parameters draai om oor hul bereik, op elke voorwerp met sleutels daarop.",

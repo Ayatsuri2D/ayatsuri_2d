@@ -840,6 +840,15 @@ impl EditorUi {
                 // with no deformer the last mesh is, else a keyed part.
                 let Some(s) = &self.session else { return };
                 let objs = bound_on(s, pi);
+                if objs.is_empty() {
+                    // nothing to pick: say so and leave the selection alone
+                    // rather than clearing it for an empty result
+                    super::set_notice(
+                        &mut self.notice,
+                        crate::i18n::tr("Nothing has keys on this parameter."),
+                    );
+                    return;
+                }
                 let mut meshes = Vec::new();
                 let mut defs = Vec::new();
                 let mut part = None;

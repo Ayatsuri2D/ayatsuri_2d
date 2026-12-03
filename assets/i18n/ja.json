@@ -1307,6 +1307,7 @@
   "Click an art mesh to edit it.": "編集するアートメッシュをクリックしてください。",
   "Select Layer": "レイヤーを選択",
   "Select the objects keyed on this parameter first.": "先にこのパラメータにキーがあるオブジェクトを選択してください。",
+  "Nothing has keys on this parameter.": "このパラメータにキーがあるオブジェクトはありません。",
   "Batch Reflect": "一括反転",
   "Batch Reflect…": "一括反転…",
   "The key values of the ticked parameters turn around across their range, on every object keyed on them.": "チェックしたパラメータのキー値を範囲内で反転します。そのパラメータにキーがあるすべてのオブジェクトが対象です。",
