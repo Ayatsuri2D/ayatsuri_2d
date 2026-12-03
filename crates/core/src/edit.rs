@@ -3406,7 +3406,10 @@ pub fn flip_object_in_place(model: &mut Model, target: Target, horizontal: bool)
 }
 
 /// Twice the line the object's own default form is centred on, along the
-/// flipped axis, in its own space.
+/// flipped axis, in its own space. The default form is the keyform at the
+/// parameters' defaults; when a default sits between two keys (an iris
+/// keyed only at -1 and 1) it is the form blended there, the one shown at
+/// rest, so the flip does not slide the object towards its first key.
 fn own_axis2(model: &Model, target: Target, horizontal: bool) -> Option<f32> {
     let (pos, stride): (&[f32], usize) = match target {
         Target::ArtMesh(i) => {
@@ -3420,9 +3423,32 @@ fn own_axis2(model: &Model, target: Target, horizontal: bool) -> Option<f32> {
         Target::Part(_) => return None,
     };
     let defaults: Vec<f32> = model.parameters.iter().map(|p| p.default).collect();
-    let k = crate::keyform::keyform_at(model, target, &defaults).unwrap_or(0);
-    let at = k.checked_mul(stride)?;
-    let form = pos.get(at..at.checked_add(stride)?).or_else(|| pos.get(..stride))?;
+    let keyed = crate::keyform::keyform_at(model, target, &defaults)
+        .filter(|&k| k < crate::shapes::normal_count(model, target))
+        .and_then(|k| {
+            let at = k.checked_mul(stride)?;
+            pos.get(at..at.checked_add(stride)?)
+        });
+    let blended = || {
+        let p = rest_puppet(model);
+        match target {
+            Target::ArtMesh(i) => p.mesh_local_positions(i),
+            Target::Deformer(d) => p.warp_local_grid(d),
+            Target::Part(_) => None,
+        }
+        .filter(|f| f.len() == stride)
+    };
+    let rest;
+    let form: &[f32] = match keyed {
+        Some(f) => f,
+        None => match blended() {
+            Some(f) => {
+                rest = f;
+                &rest
+            }
+            None => pos.get(..stride)?,
+        },
+    };
     let axis = if horizontal { 0 } else { 1 };
     let (lo, hi) = form
         .iter()
@@ -3459,25 +3485,7 @@ fn flip_across(model: &mut Model, target: Target, horizontal: bool, mid2: f32) -
     if !mirrored {
         return false;
     }
-    // a mirrored mesh shows its back: with culling on (Cubism's runtimes
-    // cull meshes that are not double-sided) it would vanish
-    let under = |m: &ayatsuri_format::model::ArtMesh| match target {
-        Target::Deformer(d) => {
-            m.parent_deformer.is_some_and(|p| deformer_under(model, p as usize, d))
-        }
-        _ => false,
-    };
-    let flipped: Vec<usize> = match target {
-        Target::ArtMesh(i) => vec![i],
-        _ => {
-            model.art_meshes.iter().enumerate().filter(|(_, m)| under(m)).map(|(i, _)| i).collect()
-        }
-    };
-    for i in flipped {
-        if let Some(m) = model.art_meshes.get_mut(i) {
-            m.flags |= ayatsuri_format::model::flags::DOUBLE_SIDED;
-        }
-    }
+    mark_double_sided(model, target);
     for &r in &rotations {
         if let Some(
             DeformerKind::Rotation(rot) | DeformerKind::Bone(BoneData { rotation: rot, .. }),
@@ -3497,6 +3505,79 @@ fn flip_across(model: &mut Model, target: Target, horizontal: bool, mid2: f32) -
     let want: Vec<(usize, f32)> = before.into_iter().map(|(r, a)| (r, -a)).collect();
     settle_rotations(model, &want);
     true
+}
+
+/// Mark the flipped mesh, or every mesh inside a flipped deformer,
+/// double-sided: a mirrored mesh shows its back, and with culling on
+/// (Cubism's runtimes cull meshes that are not double-sided) it would
+/// vanish.
+fn mark_double_sided(model: &mut Model, target: Target) {
+    let flipped: Vec<usize> = match target {
+        Target::ArtMesh(i) => vec![i],
+        Target::Deformer(d) => model
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.parent_deformer.is_some_and(|p| deformer_under(model, p as usize, d))
+            })
+            .map(|(i, _)| i)
+            .collect(),
+        Target::Part(_) => Vec::new(),
+    };
+    for i in flipped {
+        if let Some(m) = model.art_meshes.get_mut(i) {
+            m.flags |= ayatsuri_format::model::flags::DOUBLE_SIDED;
+        }
+    }
+}
+
+/// Flip Key Horizontally / Vertically: mirror one keyform of a mesh or
+/// warp, leaving its other keyforms as they are (Cubism's Paste Form
+/// Special with Invert Coordinates, done on the form already there). The
+/// points mirror across the object's own centre, the line Flip
+/// Horizontally / Vertically uses, so the object keeps its place and only
+/// that key's shape turns around; what a warp holds follows its grid at
+/// that key. A blend shape keyform mirrors the same way. A rotation
+/// deformer or bone turns the other way at that key instead: its whole
+/// angle there, base angle included, changes sign. Flipping a key twice
+/// gives it back. Parts are refused.
+pub fn flip_keyform(model: &mut Model, target: Target, keyform: usize, horizontal: bool) -> bool {
+    if let Target::Deformer(d) = target
+        && let Some(rot) = model.deformers.get_mut(d).and_then(|x| x.kind.rotation_mut())
+    {
+        let base = rot.base_angle;
+        let Some(a) = rot.angles.get_mut(keyform) else { return false };
+        *a = -2.0 * base - *a;
+        return true;
+    }
+    let Some(mid2) = own_axis2(model, target, horizontal) else { return false };
+    let Some(form) = form_points_mut(model, target, keyform) else { return false };
+    let axis = if horizontal { 0 } else { 1 };
+    for v in form.iter_mut().skip(axis).step_by(2) {
+        *v = mid2 - *v;
+    }
+    mark_double_sided(model, target);
+    true
+}
+
+/// One keyform's points of a mesh or warp, normal or blend shape.
+fn form_points_mut(model: &mut Model, target: Target, k: usize) -> Option<&mut [f32]> {
+    if k >= crate::shapes::normal_count(model, target) {
+        return crate::shapes::channel_mut(model, target, k, crate::blendshape::Channel::Positions);
+    }
+    match target {
+        Target::ArtMesh(i) => crate::keyform::mesh_form_mut(model.art_meshes.get_mut(i)?, k),
+        Target::Deformer(d) => match &mut model.deformers.get_mut(d)?.kind {
+            DeformerKind::Warp(w) => {
+                let stride = w.grid_points().checked_mul(2)?;
+                let at = k.checked_mul(stride)?;
+                w.positions.get_mut(at..at.checked_add(stride)?)
+            }
+            _ => None,
+        },
+        Target::Part(_) => None,
+    }
 }
 
 /// The meshes drawn mirrored at rest (their points wound the other way
@@ -3659,16 +3740,22 @@ pub fn reflect_keys_under(model: &mut Model, target: Target, param: usize) -> us
 }
 
 /// Mirror a mesh's or warp's points across the line at `mid2 / 2` on the
-/// flipped axis, every keyform.
+/// flipped axis, every keyform, its blend shapes' keyforms too (they hold
+/// whole forms, so a flipped object's shapes still pull the way its
+/// mirrored keys do).
 fn mirror_positions(model: &mut Model, target: Target, horizontal: bool, mid2: f32) -> bool {
-    let pos: &mut Vec<f32> = match target {
+    let (pos, shapes): (&mut Vec<f32>, &mut Vec<ayatsuri_format::model::BlendShape>) = match target
+    {
         Target::ArtMesh(i) => match model.art_meshes.get_mut(i) {
-            Some(m) => &mut m.positions,
+            Some(m) => (&mut m.positions, &mut m.blend_shapes),
             None => return false,
         },
-        Target::Deformer(i) => match model.deformers.get_mut(i).map(|d| &mut d.kind) {
-            Some(DeformerKind::Warp(w)) => &mut w.positions,
-            _ => return false,
+        Target::Deformer(i) => match model.deformers.get_mut(i) {
+            Some(d) => match &mut d.kind {
+                DeformerKind::Warp(w) => (&mut w.positions, &mut d.blend_shapes),
+                _ => return false,
+            },
+            None => return false,
         },
         Target::Part(_) => return false,
     };
@@ -3678,6 +3765,11 @@ fn mirror_positions(model: &mut Model, target: Target, horizontal: bool, mid2: f
     }
     for v in pos.iter_mut().skip(axis).step_by(2) {
         *v = mid2 - *v;
+    }
+    for s in shapes.iter_mut() {
+        for v in s.positions.iter_mut().skip(axis).step_by(2) {
+            *v = mid2 - *v;
+        }
     }
     true
 }
@@ -6106,6 +6198,76 @@ mod tests {
         assert!(flip_object_in_place(&mut m, Target::ArtMesh(0), true));
         assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, 5.0, 0.0], "flipping back");
         assert!(!flip_object_in_place(&mut m, Target::Part(0), true));
+    }
+
+    #[test]
+    fn flip_in_place_keeps_a_rest_form_that_sits_between_keys() {
+        let mut m = test_model();
+        // A's default sits halfway between the keys at 0 and 1: the mesh
+        // rests at x = 1, the middle of its slide from 0 to 2, and stays
+        // there instead of sliding towards its first key
+        m.parameters[0].default = 0.5;
+        assert!(flip_object_in_place(&mut m, Target::ArtMesh(0), true));
+        assert_eq!(m.art_meshes[0].positions, vec![2.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// A mesh of two points keyed on A: the default form spans x 1..3 and
+    /// y 0..2, so it mirrors across x = 2 or y = 1.
+    fn two_point_mesh() -> Model {
+        let mut m = test_model();
+        let am = &mut m.art_meshes[0];
+        am.vertex_count = 2;
+        am.uvs = vec![0.0, 0.0, 1.0, 0.0];
+        am.positions = vec![1.0, 0.0, 3.0, 2.0, 5.0, 1.0, 6.0, 4.0];
+        m
+    }
+
+    #[test]
+    fn flipping_one_key_leaves_the_others_and_twice_gives_it_back() {
+        for horizontal in [true, false] {
+            let mut m = two_point_mesh();
+            let before = m.art_meshes[0].positions.clone();
+            assert!(flip_keyform(&mut m, Target::ArtMesh(0), 1, horizontal));
+            let pos = &m.art_meshes[0].positions;
+            assert_eq!(pos[..4], before[..4], "the other key is untouched");
+            let want = if horizontal { [-1.0, 1.0, -2.0, 4.0] } else { [5.0, 1.0, 6.0, -2.0] };
+            assert_eq!(pos[4..], want);
+            assert_ne!(m.art_meshes[0].flags & ayatsuri_format::model::flags::DOUBLE_SIDED, 0);
+            assert!(flip_keyform(&mut m, Target::ArtMesh(0), 1, horizontal));
+            assert_eq!(m.art_meshes[0].positions, before, "flipping back");
+        }
+        let mut m = two_point_mesh();
+        assert!(!flip_keyform(&mut m, Target::ArtMesh(0), 7, true));
+        assert!(!flip_keyform(&mut m, Target::Part(0), 0, true));
+    }
+
+    #[test]
+    fn flipping_one_key_of_a_warp_or_rotation() {
+        let (mut m, warp, rot) = nested_rig();
+        let before = m.clone();
+        assert!(flip_keyform(&mut m, Target::Deformer(warp), 0, true));
+        let (DeformerKind::Warp(a), DeformerKind::Warp(b)) =
+            (&m.deformers[warp].kind, &before.deformers[warp].kind)
+        else {
+            panic!("a warp")
+        };
+        assert_ne!(a.positions, b.positions);
+        assert_ne!(m.art_meshes[0].flags & ayatsuri_format::model::flags::DOUBLE_SIDED, 0);
+        assert!(flip_keyform(&mut m, Target::Deformer(warp), 0, true));
+        let DeformerKind::Warp(a) = &m.deformers[warp].kind else { panic!("a warp") };
+        for (x, y) in a.positions.iter().zip(&b.positions) {
+            assert!((x - y).abs() < 1e-5, "{x} vs {y}");
+        }
+        // a rotation turns the other way at the key, base angle included
+        let own = |m: &Model| {
+            let r = m.deformers[rot].kind.rotation().unwrap();
+            r.base_angle + r.angles[0]
+        };
+        assert_eq!(own(&before), 25.0);
+        assert!(flip_keyform(&mut m, Target::Deformer(rot), 0, true));
+        assert_eq!(own(&m), -25.0);
+        assert!(flip_keyform(&mut m, Target::Deformer(rot), 0, false));
+        assert_eq!(own(&m), 25.0, "flipping back");
     }
 
     #[test]

@@ -1760,5 +1760,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n} object(en) hebben al keys op deze parameters; de keyforms erop worden vervangen.",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "De standaardkey is de voorkant en behoudt zijn vorm. Het resultaat zijn gewone keyforms, dus elke key kan achteraf worden bewerkt; opnieuw bijwerken herschrijft ze vanaf de voorkant.",
   "Update keyforms": "Keyforms bijwerken",
-  "3D rotation pivot: drag to move": "3D-draaipunt: slepen om te verplaatsen"
+  "3D rotation pivot: drag to move": "3D-draaipunt: slepen om te verplaatsen",
+  "Flip this key horizontally": "Deze sleutel horizontaal spiegelen",
+  "Flip this key vertically": "Deze sleutel verticaal spiegelen",
+  "Paste form mirrored horizontally": "Vorm horizontaal gespiegeld plakken",
+  "Paste form mirrored vertically": "Vorm verticaal gespiegeld plakken"
 }

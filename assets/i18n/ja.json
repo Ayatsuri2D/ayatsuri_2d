@@ -1760,5 +1760,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n}個のオブジェクトにはすでにこれらのパラメータのキーがあります。そのキーフォームは置き換えられます。",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "デフォルトのキーが正面で、形は変わりません。結果は通常のキーフォームなので、あとで各キーを編集できます。再度更新すると正面から書き直されます。",
   "Update keyforms": "キーフォームを更新",
-  "3D rotation pivot: drag to move": "3D回転の中心点：ドラッグで移動"
+  "3D rotation pivot: drag to move": "3D回転の中心点：ドラッグで移動",
+  "Flip this key horizontally": "このキーを左右反転",
+  "Flip this key vertically": "このキーを上下反転",
+  "Paste form mirrored horizontally": "フォームを左右反転して貼り付け",
+  "Paste form mirrored vertically": "フォームを上下反転して貼り付け"
 }

@@ -1760,5 +1760,9 @@
   "{n} object(s) already have keys on these parameters; the keyforms on them will be replaced.": "{n} 个对象在这些参数上已有关键帧；其关键形状将被替换。",
   "The default key is the front and keeps its shape. The result is plain keyforms, so every key can be edited afterwards; Update again rewrites them from the front.": "默认关键帧为正面且形状不变。结果是普通关键形状，之后可编辑每个关键帧；再次更新会从正面重新写入。",
   "Update keyforms": "更新关键形状",
-  "3D rotation pivot: drag to move": "3D 旋转中心点：拖动可移动"
+  "3D rotation pivot: drag to move": "3D 旋转中心点：拖动可移动",
+  "Flip this key horizontally": "水平翻转此键",
+  "Flip this key vertically": "垂直翻转此键",
+  "Paste form mirrored horizontally": "水平镜像粘贴形状",
+  "Paste form mirrored vertically": "垂直镜像粘贴形状"
 }

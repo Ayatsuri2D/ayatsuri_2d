@@ -204,6 +204,10 @@ impl EditorUi {
             }
             "copy-form" => self.copy_form(),
             "paste-form" => self.paste_form(),
+            "paste-form-mirror-h" => self.paste_form_mirrored(Some(true)),
+            "paste-form-mirror-v" => self.paste_form_mirrored(Some(false)),
+            "flip-key-h" => self.flip_key(true),
+            "flip-key-v" => self.flip_key(false),
             "blend-form" => self.open_blend_form(),
             "revert-original" | "update-original" | "clear-originals" if have => {
                 self.original_cmd(id);
@@ -830,16 +834,16 @@ impl EditorUi {
         }
     }
 
-    /// Copy Form or Paste Form at a key of `param` (and `other`'s key on a
-    /// 2D pad) instead of where the slider sits: the parameters step onto
-    /// the key for the copy or paste and come back after, so the view does
-    /// not move.
+    /// Copy Form, Paste Form (plain or mirrored) or Flip Key at a key of
+    /// `param` (and `other`'s key on a 2D pad) instead of where the slider
+    /// sits: the parameters step onto the key for it and come back after,
+    /// so the view does not move.
     pub(super) fn form_at(
         &mut self,
         param: usize,
         key: f32,
         other: Option<(usize, f32)>,
-        paste: bool,
+        op: param_menu::FormOp,
     ) {
         let at: Vec<(usize, f32)> = std::iter::once((param, key)).chain(other).collect();
         let Some(s) = &mut self.session else { return };
@@ -847,10 +851,11 @@ impl EditorUi {
         for &(p, k) in &at {
             s.puppet.set_value(p, k);
         }
-        if paste {
-            self.paste_form();
-        } else {
-            self.copy_form();
+        match op {
+            param_menu::FormOp::Copy => self.copy_form(),
+            param_menu::FormOp::Paste => self.paste_form(),
+            param_menu::FormOp::PasteMirrored(h) => self.paste_form_mirrored(Some(h)),
+            param_menu::FormOp::Flip(h) => self.flip_key(h),
         }
         if let Some(s) = &mut self.session {
             for (p, v) in before {
@@ -862,6 +867,14 @@ impl EditorUi {
     /// Paste Form: the copied shape into the keyform the parameters sit on,
     /// for an object with the same number of points.
     pub(super) fn paste_form(&mut self) {
+        self.paste_form_mirrored(None);
+    }
+
+    /// Paste Form, then the pasted key mirrored across the object's own
+    /// centre when `mirror` says so (horizontally on true, vertically on
+    /// false), as Flip Key would: Cubism's Paste Form Special with Invert
+    /// Coordinates. One undo step.
+    pub(super) fn paste_form_mirrored(&mut self, mirror: Option<bool>) {
         let (Some(s), Some((kind, from))) = (&mut self.session, &self.form_clip) else { return };
         let (target, now) = match (self.selected, kind) {
             (Some(Sel::Mesh(mi)), 1) => {
@@ -894,16 +907,55 @@ impl EditorUi {
                 _ => None,
             })
             .collect();
-        if s.edit(|m| match target {
-            ayatsuri_core::edit::Target::ArtMesh(mi) => {
-                ayatsuri_core::edit::move_vertices_in(m, mi, Some(k), &moves)
+        if s.edit(|m| {
+            let pasted = match target {
+                ayatsuri_core::edit::Target::ArtMesh(mi) => {
+                    ayatsuri_core::edit::move_vertices_in(m, mi, Some(k), &moves)
+                }
+                ayatsuri_core::edit::Target::Deformer(d) => {
+                    ayatsuri_core::edit::move_warp_points(m, d, Some(k), &moves)
+                }
+                _ => false,
+            };
+            // mirrored: the pasted key flips across the object's own
+            // centre, as Flip Key would right after
+            match mirror {
+                Some(h) => {
+                    let flipped = ayatsuri_core::edit::flip_keyform(m, target, k, h);
+                    pasted || flipped
+                }
+                None => pasted,
             }
-            ayatsuri_core::edit::Target::Deformer(d) => {
-                ayatsuri_core::edit::move_warp_points(m, d, Some(k), &moves)
-            }
-            _ => false,
         }) {
-            log::info!("form pasted into keyform {k}");
+            match mirror {
+                Some(true) => log::info!("form pasted mirrored horizontally into keyform {k}"),
+                Some(false) => log::info!("form pasted mirrored vertically into keyform {k}"),
+                None => log::info!("form pasted into keyform {k}"),
+            }
+        }
+    }
+
+    /// Flip Key: mirror only the keyform the parameters sit on, of the
+    /// selected mesh, warp, rotation deformer or bone, across the object's
+    /// own centre (a rotation turns the other way there), horizontally on
+    /// true. The other keys stay as they are. One undo step.
+    pub(super) fn flip_key(&mut self, horizontal: bool) {
+        let Some((target, _)) = self.edit_target() else {
+            log::warn!("flip key: select a mesh or deformer");
+            return;
+        };
+        let Some(s) = &mut self.session else { return };
+        let values: Vec<f32> =
+            (0..s.puppet.model().parameters.len()).map(|i| s.puppet.value(i)).collect();
+        let Some(k) = ayatsuri_core::keyform::keyform_at(s.puppet.model(), target, &values) else {
+            log::warn!("the parameters are between keys: move them onto a key to flip it");
+            return;
+        };
+        if s.edit(|m| ayatsuri_core::edit::flip_keyform(m, target, k, horizontal)) {
+            let how = if horizontal { "horizontally" } else { "vertically" };
+            log::info!("keyform {k} flipped {how}");
+        } else {
+            log::warn!("flip key works on meshes, warps, rotation deformers and bones");
         }
     }
 
