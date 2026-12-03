@@ -194,6 +194,38 @@ fn sample_into(
     }
 }
 
+/// The parameter ids baked from physics in any scene the composition
+/// plays, at any depth, without repeats: playback leaves them to their
+/// keys while it runs.
+pub fn physics_baked(scope: &Scope, comp: &Composition) -> Vec<String> {
+    let mut out = Vec::new();
+    physics_baked_into(scope, comp, 0, &mut out);
+    out
+}
+
+fn physics_baked_into(scope: &Scope, comp: &Composition, depth: usize, out: &mut Vec<String>) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
+    for l in comp.layers.iter().filter(|l| l.enabled) {
+        match &l.source {
+            LayerSource::Scene(n) => {
+                for id in scope.scene(n).map(|a| a.physics_baked.as_slice()).unwrap_or_default() {
+                    if !out.contains(id) {
+                        out.push(id.clone());
+                    }
+                }
+            }
+            LayerSource::Composition(n) => {
+                if let Some(inner) = scope.comp(n) {
+                    physics_baked_into(scope, inner, depth + 1, out);
+                }
+            }
+            LayerSource::Audio(_) => {}
+        }
+    }
+}
+
 /// A physics playlist as a composition: each group's scenes start
 /// together, the next group follows when the longest is done, and groups
 /// cross over the playlist's fade. A scene missing from the project is
@@ -271,6 +303,7 @@ pub fn bake(
         duration: comp.duration,
         looped: comp.looped,
         work_area: comp.work_area,
+        physics_baked: physics_baked(scope, comp),
         curves: keys
             .into_iter()
             .map(|((target, id), keys)| Curve { target, id, keys, ..Curve::default() })
