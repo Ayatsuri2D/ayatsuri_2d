@@ -112,6 +112,10 @@ pub struct Animation {
     /// scene.
     pub work_area: Option<(f32, f32)>,
     pub kind: SceneKind,
+    /// Parameter ids whose physics was baked into this scene's keys (Bake
+    /// Animation from Physics). While the scene plays, live physics leaves
+    /// them to their keys. Empty in older files.
+    pub physics_baked: Vec<String>,
 }
 
 /// What a scene is for.

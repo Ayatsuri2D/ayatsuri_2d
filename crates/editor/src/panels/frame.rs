@@ -34,8 +34,19 @@ impl EditorUi {
         self.api_frame(&ui.ctx().clone());
         // whatever slider was held last frame is kept off physics this frame,
         // so a physics-driven parameter can be dragged by hand
+        // and so is whatever the scene on show baked from physics: its keys
+        // drive it, not the live pendulums
         if let Some(s) = &mut self.session {
-            let held = std::mem::take(&mut s.params_held);
+            let mut held = std::mem::take(&mut s.params_held);
+            if self.workspace == Workspace::Animation {
+                for id in s.physics_baked() {
+                    if let Some(pi) = s.puppet.model().parameters.iter().position(|p| p.id == id)
+                        && !held.contains(&pi)
+                    {
+                        held.push(pi);
+                    }
+                }
+            }
             s.puppet.hold_physics_params(&held);
         }
         if !self.startup_done {
@@ -1479,6 +1490,24 @@ impl EditorUi {
                         ui.close();
                         self.open_anim_details();
                     }
+                    let can_bake = self.session.as_ref().is_some_and(|s| {
+                        s.current_comp.is_none()
+                            && s.current_anim.is_some()
+                            && s.puppet.has_physics()
+                    });
+                    if ui
+                        .add_enabled(
+                            can_bake,
+                            egui::Button::new(crate::i18n::tr("Bake Animation from Physics…")),
+                        )
+                        .on_hover_text(crate::i18n::tr(
+                            "Run the physics over this scene and write its outputs as keys.",
+                        ))
+                        .clicked()
+                    {
+                        ui.close();
+                        self.open_phys_bake();
+                    }
                     if ui
                         .add_enabled(
                             has_anim,
@@ -2236,6 +2265,7 @@ impl EditorUi {
         self.work_time_window(ui);
         self.new_anim_window(ui);
         self.anim_details_window(ui);
+        self.phys_bake_window(ui);
         self.export_window(ui);
         self.render_window(ui);
         self.atlas_window(ui);

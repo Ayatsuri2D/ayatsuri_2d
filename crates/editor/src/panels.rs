@@ -638,6 +638,8 @@ pub struct EditorUi {
     new_anim: Option<AnimNew>,
     /// The Animation details dialog's working copy.
     anim_details: Option<AnimDetails>,
+    /// The Bake Animation from Physics dialog's working copy.
+    phys_bake: Option<PhysBake>,
     pub(crate) export_dlg: Option<ExportDlg>,
     /// Collapsed rows in the Deformer palette, and canvas-locked deformers.
     def_collapsed: std::collections::HashSet<usize>,
@@ -1730,6 +1732,22 @@ struct AnimDetails {
     frames: i64,
 }
 
+/// The Bake Animation from Physics dialog's working copy.
+struct PhysBake {
+    /// Each physics group's name and the output parameter ids it drives.
+    groups: Vec<(String, Vec<String>)>,
+    /// The parameter ids ticked for baking.
+    picked: Vec<String>,
+    /// The frame range to key, inclusive, and the scene's last frame.
+    first: u32,
+    last: u32,
+    end: u32,
+    /// Fitted curves (true) or a key on every frame.
+    curves: bool,
+    /// The curves' tolerance, in percent of each parameter's range.
+    tolerance: f32,
+}
+
 /// The Export as moc3 dialog's working copy.
 #[derive(Clone)]
 pub(crate) struct ExportDlg {
@@ -1902,6 +1920,7 @@ impl Default for EditorUi {
             timeline: crate::timeline::Timeline::default(),
             new_anim: None,
             anim_details: None,
+            phys_bake: None,
             export_dlg: None,
             def_collapsed: std::collections::HashSet::new(),
             def_locked: std::collections::HashSet::new(),

@@ -300,6 +300,214 @@ impl EditorUi {
         }
     }
 
+    /// Animation > Bake Animation from Physics, for the scene on show.
+    /// Every physics output starts ticked and the range is the whole scene.
+    pub(super) fn open_phys_bake(&mut self) {
+        let Some(s) = &self.session else { return };
+        if s.current_comp.is_some() {
+            return;
+        }
+        let Some(a) = s.current_anim.and_then(|i| s.animations.get(i)) else { return };
+        let groups = ayatsuri_core::physics_bake::outputs(s.puppet.model());
+        if groups.is_empty() {
+            log::info!("bake physics: the model has no physics outputs to bake");
+            return;
+        }
+        let mut picked: Vec<String> = Vec::new();
+        for id in groups.iter().flat_map(|(_, ids)| ids) {
+            if !picked.contains(id) {
+                picked.push(id.clone());
+            }
+        }
+        let end = ayatsuri_core::physics_bake::last_frame(a);
+        self.phys_bake = Some(PhysBake {
+            groups,
+            picked,
+            first: 0,
+            last: end,
+            end,
+            curves: true,
+            tolerance: ayatsuri_core::physics_bake::TOLERANCE * 100.0,
+        });
+    }
+
+    /// The Bake Animation from Physics dialog: which outputs, which
+    /// frames, and how the keys are made. Baking replaces the scene's keys
+    /// on those parameters inside the range as one undo step of the
+    /// Timeline, and live physics leaves them to their keys from then on.
+    pub(super) fn phys_bake_window(&mut self, ui: &mut Ui) {
+        let Some(d) = &mut self.phys_bake else { return };
+        let baked_before = self
+            .session
+            .as_ref()
+            .and_then(|s| s.current_anim.and_then(|i| s.animations.get(i)))
+            .map(|a| a.physics_baked.clone())
+            .unwrap_or_default();
+        let mut open = true;
+        let mut bake = false;
+        let mut release = false;
+        let mut cancel = false;
+        crate::windows::Dialog::new(crate::i18n::tr("Bake Animation from Physics"))
+            .open(&mut open)
+            .show(ui.ctx(), |ui| {
+                ui.label(crate::i18n::tr("Parameters to bake"));
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::tr("Select All")).clicked() {
+                        d.picked.clear();
+                        for id in d.groups.iter().flat_map(|(_, ids)| ids) {
+                            if !d.picked.contains(id) {
+                                d.picked.push(id.clone());
+                            }
+                        }
+                    }
+                    if ui.button(crate::i18n::tr("Deselect All")).clicked() {
+                        d.picked.clear();
+                    }
+                });
+                egui::Frame::group(ui.style()).show(ui, |ui| {
+                    ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show(
+                        ui,
+                        |ui| {
+                            for (name, ids) in &d.groups {
+                                ui.label(egui::RichText::new(name).strong());
+                                for id in ids {
+                                    let mut on = d.picked.contains(id);
+                                    if ui.checkbox(&mut on, id.as_str()).changed() {
+                                        if on {
+                                            d.picked.push(id.clone());
+                                        } else {
+                                            d.picked.retain(|p| p != id);
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    );
+                });
+                crate::windows::form(ui, "physbake", |ui| {
+                    ui.label(crate::i18n::tr("Frames"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut d.first).range(0..=d.end));
+                        ui.label(crate::i18n::tr("to"));
+                        ui.add(egui::DragValue::new(&mut d.last).range(0..=d.end));
+                        if ui.small_button(crate::i18n::tr("Whole scene")).clicked() {
+                            d.first = 0;
+                            d.last = d.end;
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(crate::i18n::tr("Keys"));
+                    ui.vertical(|ui| {
+                        ui.radio_value(&mut d.curves, true, crate::i18n::tr("Optimal curves"))
+                            .on_hover_text(crate::i18n::tr(
+                                "A key at each turn of a swing, more only where the curve would stray past the tolerance. Easy to adjust afterwards.",
+                            ));
+                        ui.radio_value(&mut d.curves, false, crate::i18n::tr("A key on every frame"))
+                            .on_hover_text(crate::i18n::tr(
+                                "Reproduces the physics exactly, but is hard to adjust afterwards.",
+                            ));
+                    });
+                    ui.end_row();
+                    ui.label(crate::i18n::tr("Tolerance"));
+                    ui.add_enabled(
+                        d.curves,
+                        egui::DragValue::new(&mut d.tolerance)
+                            .range(0.01..=10.0)
+                            .speed(0.01)
+                            .suffix(" %"),
+                    )
+                    .on_hover_text(crate::i18n::tr(
+                        "How far the curves may stray from the physics, in percent of each parameter's range.",
+                    ));
+                    ui.end_row();
+                });
+                ui.weak(crate::i18n::tr(
+                    "Keys already on these parameters inside the range are replaced. While this scene plays, live physics leaves the baked parameters to their keys.",
+                ));
+                if !baked_before.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.weak(crate::i18n::trf(
+                            "{count} parameters already baked in this scene.",
+                            &[("count", &baked_before.len())],
+                        ));
+                        if ui
+                            .small_button(crate::i18n::tr("Give back to live physics"))
+                            .on_hover_text(baked_before.join(", "))
+                            .clicked()
+                        {
+                            release = true;
+                        }
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(!d.picked.is_empty(), egui::Button::new(crate::i18n::tr("Bake")))
+                        .clicked()
+                    {
+                        bake = true;
+                    }
+                    if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if !open || cancel {
+            self.phys_bake = None;
+            return;
+        }
+        if !(bake || release) {
+            return;
+        }
+        let Some(s) = &mut self.session else { return };
+        let Some(ai) = s.current_anim.filter(|_| s.current_comp.is_none()) else {
+            self.phys_bake = None;
+            return;
+        };
+        let Some(a) = s.animations.get(ai).cloned() else { return };
+        self.timeline.remember(ai, &a, None);
+        if release {
+            log::info!("{}: {} parameters back to live physics", a.name, a.physics_baked.len());
+            if let Some(slot) = s.animations.get_mut(ai) {
+                slot.physics_baked.clear();
+            }
+        } else if let Some(d) = self.phys_bake.take() {
+            let opts = ayatsuri_core::physics_bake::BakeOptions {
+                params: d.picked.clone(),
+                frames: (d.first.min(d.last), d.last.max(d.first)),
+                keys: if d.curves {
+                    ayatsuri_core::physics_bake::KeyMode::Curves {
+                        tolerance: d.tolerance.max(0.01) / 100.0,
+                    }
+                } else {
+                    ayatsuri_core::physics_bake::KeyMode::EveryFrame
+                },
+            };
+            let started = std::time::Instant::now();
+            let baked = ayatsuri_core::physics_bake::bake(s.puppet.model(), &a, &opts);
+            let keys: usize = baked
+                .curves
+                .iter()
+                .filter(|c| opts.params.contains(&c.id))
+                .map(|c| c.keys.len())
+                .sum();
+            log::info!(
+                "{}: baked physics into {} parameters, frames {} to {}, {keys} keys ({:?}) in {:.0} ms",
+                a.name,
+                opts.params.len(),
+                opts.frames.0,
+                opts.frames.1,
+                opts.keys,
+                started.elapsed().as_secs_f32() * 1000.0
+            );
+            if let Some(slot) = s.animations.get_mut(ai) {
+                *slot = baked;
+            }
+        }
+        s.modified = true;
+        self.anim_applied = f32::NAN;
+    }
+
     pub(super) fn new_anim_window(&mut self, ui: &mut Ui) {
         let Some(new) = &mut self.new_anim else { return };
         let mut open = true;

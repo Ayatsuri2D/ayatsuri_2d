@@ -2161,6 +2161,19 @@ impl Session {
         })
     }
 
+    /// The parameters the scene or composition on show baked from physics,
+    /// which live physics leaves to their keys.
+    pub fn physics_baked(&self) -> Vec<String> {
+        if let Some(c) = self.current_comp.and_then(|ci| self.compositions.get(ci)) {
+            ayatsuri_core::comp::physics_baked(&self.comp_scope(), c)
+        } else {
+            self.current_anim
+                .and_then(|ai| self.animations.get(ai))
+                .map(|a| a.physics_baked.clone())
+                .unwrap_or_default()
+        }
+    }
+
     /// Every composition baked, in order.
     pub fn baked_comps(&self) -> Vec<ayatsuri_format::Animation> {
         self.compositions.iter().map(|c| self.bake_comp(c)).collect()

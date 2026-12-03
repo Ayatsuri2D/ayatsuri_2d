@@ -1441,6 +1441,15 @@ fn frames(spec: &Spec, draw: &mut Drawer, out: &mut Out<'_>) -> Result<(), Strin
             let mut puppet = ayatsuri_core::Puppet::new(spec.model.clone());
             let mut physics =
                 if spec.physics { ayatsuri_core::physics::Physics::new(&spec.model) } else { None };
+            // parameters baked from physics play their keys, as in the editor
+            if let Some(ph) = &mut physics {
+                let baked: Vec<usize> = anim
+                    .physics_baked
+                    .iter()
+                    .filter_map(|id| spec.model.parameters.iter().position(|p| &p.id == id))
+                    .collect();
+                ph.hold(&baked);
+            }
             let meta: Vec<(f32, f32, f32)> =
                 spec.model.parameters.iter().map(|p| (p.min, p.max, p.default)).collect();
             for i in 0..frames {
