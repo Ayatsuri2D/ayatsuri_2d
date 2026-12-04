@@ -269,7 +269,17 @@ impl EditorUi {
                 {
                     continue;
                 }
-                if ui.ctx().input_mut(|i| i.consume_shortcut(&sc)) {
+                // a held key repeats its press; actions that add something
+                // (guide lines) take the first press only, or holding V
+                // lays down a guide on every repeat
+                let fresh = !fires_once(id)
+                    || ui.ctx().input(|i| {
+                        i.events.iter().any(|e| {
+                            matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. }
+                                if *key == sc.logical_key)
+                        })
+                    });
+                if ui.ctx().input_mut(|i| i.consume_shortcut(&sc)) && fresh {
                     fired.push(id);
                 }
             }
