@@ -935,7 +935,12 @@ impl EditorUi {
                 log::info!("{} guide line(s) added", lines.len());
             }
             for (vertical, at) in lines {
-                s.guides.push(ayatsuri_format::GuideLine::new(vertical, at.round()));
+                let at = at.round();
+                // a second line on the same spot adds nothing but clutter
+                if s.guides.iter().any(|g| g.vertical == vertical && g.at == at) {
+                    continue;
+                }
+                s.guides.push(ayatsuri_format::GuideLine::new(vertical, at));
                 s.modified = true;
             }
             self.show_guides = true;

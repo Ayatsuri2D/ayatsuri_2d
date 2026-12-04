@@ -2522,6 +2522,12 @@ fn shortcut_while_typing(id: &str) -> bool {
     matches!(id, "save" | "save-as")
 }
 
+/// The actions a held key fires once, on its first press, not again on
+/// every key repeat: each press adds a guide line.
+fn fires_once(id: &str) -> bool {
+    matches!(id, "guide-h-mouse" | "guide-v-mouse" | "guide-both-mouse")
+}
+
 pub(crate) fn format_shortcut(sc: &egui::KeyboardShortcut) -> String {
     // F35 stands for an action with no key yet
     if sc.logical_key == egui::Key::F35 && sc.modifiers.is_none() {
