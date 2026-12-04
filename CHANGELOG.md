@@ -9,6 +9,35 @@
   only the meshes were picked and the deformers were left out. When
   nothing is keyed on the parameter, a short notice says so and the
   current selection stays as it was.
+- **Flip one key, paste a form mirrored.** The slider and 2D pad
+  right-click menus have Flip this key horizontally / vertically and Paste
+  form mirrored horizontally / vertically, beside Copy form and Paste form
+  (Cubism's Paste Form Special with Invert Coordinates). Only the key the
+  parameters sit on changes, mirrored across the object's own centre, so
+  one side of a mouth can be copied and pasted mirrored onto the other
+  without Flip turning every key around. On a rotation deformer or bone
+  the key turns the other way instead. Each is one undo step and can be
+  given a key in Settings > Keyboard (#71).
+- **Duplicate a deformer alone.** Right-click a warp or rotation deformer,
+  in the Deformer palette or on the canvas, and choose Duplicate Deformer
+  Alone: a copy appears beside it with its parameters, every keyform and
+  its blend shapes, without the meshes and deformers inside it. Edit >
+  Paste Deformers Alone does the same with copied deformers (#72).
+- **Bake Animation from Physics.** Animation > Bake Animation from
+  Physics… runs the physics over the scene and writes the swing of the
+  output parameters you tick as keys you can edit: hair sway, a bounce,
+  ears. It settles the physics first, runs a looping scene twice so its
+  start carries the swing its end leaves, and fits smooth curves with
+  keys at each turn (within a tolerance you set, 0.5% by default) instead
+  of a key on every frame, which is still offered. Baked parameters play
+  their keys rather than live physics in that scene, and Give back to live
+  physics undoes that (#68).
+- **Eye on every row, and drag to show or hide many.** Every row of the
+  Parts and Deformer palettes has its eye now, meshes inside a deformer
+  and bone folders included, so a mesh in a group no longer has to be
+  hidden by turning its opacity down. Press an eye and drag over the
+  others, as in Cubism: each row you pass takes the state the first one
+  got.
 - **3D Rotation Expression.** Modeling > Parameter > 3D Rotation
   Expression… (Cubism 5.1's tool of the same name) registers the selected
   meshes, warps and rotation deformers, maps an X and/or a Y parameter,
@@ -51,6 +80,22 @@
   eases towards the point and drives the standard head, body and eyeball
   parameters the model has.
 ### Fixed
+- **Bones made a warp stop moving its mesh.** Weighting a mesh inside a
+  warp (hair keyed on Angle X and Y) to bones drawn outside it moved the
+  mesh out of the warp without a word, so the angles stopped moving it.
+  Now the bones move in under the mesh's warp instead, where they are
+  drawn, and the warp bends the bones and the mesh together. When they
+  can't (other meshes use them), binding says so. Drawing the bones with
+  the warp selected puts them inside it from the start.
+- **Holding V laid down hundreds of guide lines.** A held key repeats, and
+  each repeat added another guide. V, H and G now add one guide per press,
+  and never a second on top of one already there.
+- **Flip moved a warp keyed on both sides of its default.** With a
+  parameter's default between two keys (an iris keyed at -1 and 1), Flip
+  mirrored across the first key's centre instead of the shape shown at
+  rest, so the warp slid sideways (#67, possibly not the only cause).
+  Flipping an object also mirrors its blend shapes now; they used to keep
+  pulling the old way.
 - **Nix: file dialogs open.** `rfd` loads `libdbus-1` at run time for the
   portal dialog, and the wrapped binaries had no dbus on their library
   path, so Open and Save did nothing. Fixed by @spoonypirate (#64) and
