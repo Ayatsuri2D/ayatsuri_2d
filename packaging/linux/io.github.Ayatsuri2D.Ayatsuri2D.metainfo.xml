@@ -98,6 +98,20 @@
     <keyword>animation</keyword>
   </keywords>
   <releases>
+    <release version="0.6.4" date="2026-12-04">
+      <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.4</url>
+      <description>
+        <p>New:</p>
+        <ul>
+          <li>Select on a parameter.</li>
+          <li>Flip one key, paste a form mirrored.</li>
+          <li>Duplicate a deformer alone.</li>
+          <li>Bake Animation from Physics.</li>
+          <li>Eye on every row, and drag to show or hide many.</li>
+          <li>3D Rotation Expression.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.3" date="2026-11-22">
       <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.3</url>
       <description>
