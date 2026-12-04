@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.4 (2026-12-04)
 ### Added
 - **Select on a parameter.** Right-click a parameter's name (or its slider)
   and choose Select: every art mesh, warp deformer, rotation deformer and
