@@ -3,6 +3,8 @@
 // Methods of `EditorUi` moved out of panels.rs as they were; the state
 // they work on stays in `EditorUi` there.
 
+mod mirror_twin;
+
 use super::*;
 
 /// What every layer of the view shares for one frame: where the canvas page
@@ -2160,6 +2162,20 @@ impl EditorUi {
                         if let Some(moved) = out.commit
                             && let Some(local) = s.puppet.mesh_local_positions(mi)
                         {
+                            let twin = mirror_x.and_then(|axis| {
+                                let v = mirror_twin::View {
+                                    axis,
+                                    tol: mirror_tol,
+                                    k_unit: 1.0 / (scale * c.pixels_per_unit),
+                                    to_screen,
+                                };
+                                mirror_twin::twin_moves(
+                                    s,
+                                    ayatsuri_core::edit::Target::ArtMesh(mi),
+                                    &moved,
+                                    &v,
+                                )
+                            });
                             let parent =
                                 s.puppet.model().art_meshes.get(mi).and_then(|m| m.parent_deformer);
                             let k_unit = 1.0 / (scale * c.pixels_per_unit);
@@ -2201,6 +2217,9 @@ impl EditorUi {
                                             "mesh {mi}: {} point(s) moved in keyform {k}",
                                             moves.len()
                                         );
+                                        if let Some(t) = twin {
+                                            mirror_twin::apply(s, t);
+                                        }
                                     }
                                 }
                                 None => log::warn!(
@@ -2770,6 +2789,27 @@ impl EditorUi {
                     // and point drags hand back screen offsets; Bezier drags
                     // hand back parent-space ones already
                     if let Some(moved) = warp_commit.take() {
+                        // Mirror Edit's twin, for point and box drags (Bezier
+                        // moves are in parent space already, and stay one-sided)
+                        let twin = match mirror_x {
+                            Some(axis) if warp_commit_screen && !keep_children => {
+                                let screen: Vec<(usize, Vec2)> =
+                                    moved.iter().map(|&(gi, x, y)| (gi, vec2(x, y))).collect();
+                                let v = mirror_twin::View {
+                                    axis,
+                                    tol: mirror_tol,
+                                    k_unit: 1.0 / (scale * c.pixels_per_unit),
+                                    to_screen,
+                                };
+                                mirror_twin::twin_moves(
+                                    s,
+                                    ayatsuri_core::edit::Target::Deformer(di),
+                                    &screen,
+                                    &v,
+                                )
+                            }
+                            _ => None,
+                        };
                         let k_unit = 1.0 / (scale * c.pixels_per_unit);
                         let moves: Vec<(usize, f32, f32)> = if warp_commit_screen {
                             let local = s.puppet.warp_local_grid(di).unwrap_or_default();
@@ -2820,6 +2860,9 @@ impl EditorUi {
                                         "warp {di}: {} grid point(s) moved in keyform {k}",
                                         moves.len()
                                     );
+                                    if let Some(t) = twin {
+                                        mirror_twin::apply(s, t);
+                                    }
                                     if warp_commit_screen
                                         && let Some(l) = s.bezier_nets.get(&(di, k)).cloned()
                                         && let Some(new_local) = s.puppet.warp_local_grid(di)
