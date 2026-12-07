@@ -5732,7 +5732,7 @@ impl EditorUi {
                 .collect();
             let ptr = ui.ctx().input(|i| i.pointer.latest_pos());
             let shift = ui.ctx().input(|i| i.modifiers.shift);
-            // deleted after the loop, so the indices still being drawn hold
+            // unbinding shifts the glue indices, so it waits until the loop ends
             let mut delete = None;
             for gi in shown {
                 let Some(g) = s.puppet.model().glues.get(gi) else { continue };
