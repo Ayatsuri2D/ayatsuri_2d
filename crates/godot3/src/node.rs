@@ -70,7 +70,7 @@ struct Live {
 pub struct AyatsuriModel {
     /// The model to load when the node is ready: `res://` or an absolute
     /// path to an `.aom`, a `.model3.json` or a bare `.moc3`.
-    #[property(set = "Self::set_model_path", hint = "model_path_hint")]
+    #[property(get, set = "Self::set_model_path", hint = "model_path_hint")]
     model_path: String,
     /// Run the pendulum rig when the model has one.
     #[property(default = true)]
