@@ -284,6 +284,8 @@ fn helper_mesh(
         .map(|s| {
             let mut shape = s.clone();
             shape.positions = s.positions.chunks(stride).flat_map(&extend).collect();
+            // The helper supplies mask geometry, even when the source fades in.
+            shape.opacities.fill(0.0);
             shape
         })
         .collect();
@@ -407,6 +409,27 @@ mod tests {
         };
         assert_eq!(editor, vec![false, false, true, true, false, false, false, false]);
         assert_eq!(shown(&e.model, &e.pngs), Some(editor), "the export draws the same");
+    }
+
+    #[test]
+    fn helper_blend_shapes_move_without_showing_the_helper() {
+        let mut src = quad("mask", 0.0, 4.0, 1.0, vec![]);
+        let mut moved = src.positions.clone();
+        for xy in moved.chunks_exact_mut(2) {
+            xy[0] += 1.0;
+        }
+        src.blend_shapes.push(ayatsuri_format::model::BlendShape {
+            keys: vec![1.0],
+            positions: moved.clone(),
+            opacities: vec![1.0],
+            ..Default::default()
+        });
+        let helper = helper_mesh(&src, "helper".into(), 1, &|u, v| [u, v], [0.5, 0.5]).unwrap();
+        assert_eq!(helper.opacities, [0.0]);
+        let shape = &helper.blend_shapes[0];
+        assert_eq!(shape.opacities, [0.0]);
+        assert_eq!(&shape.positions[..moved.len()], &moved);
+        assert_eq!(shape.positions.len(), helper.vertex_count as usize * 2);
     }
 
     #[test]
