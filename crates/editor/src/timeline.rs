@@ -14,6 +14,7 @@ use egui::{
     Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use crate::anim_templates::{AnimTemplate, TemplateKey};
 use crate::i18n::tr;
 use crate::session::Session;
 use crate::theme;
@@ -172,6 +173,39 @@ struct ClipKey {
     key: Key,
 }
 
+/// A template's keys as a clip to paste, leaving out any whose time or
+/// value is not a number (a hand-edited file).
+fn clip_of(t: &AnimTemplate) -> Vec<ClipKey> {
+    t.keys
+        .iter()
+        .filter(|k| k.time.is_finite() && k.time >= 0.0 && k.value.is_finite())
+        .map(|k| ClipKey {
+            target: tgt(k.target),
+            id: k.id.clone(),
+            dt: k.time,
+            key: Key { time: k.time, value: k.value, interp: k.interp },
+        })
+        .collect()
+}
+
+/// Copied keys as a template, its name still to be given.
+fn template_of(clip: &[ClipKey], fps: f32) -> AnimTemplate {
+    AnimTemplate {
+        name: String::new(),
+        fps,
+        keys: clip
+            .iter()
+            .map(|k| TemplateKey {
+                target: target_of(k.target),
+                id: k.id.clone(),
+                time: k.dt,
+                value: k.key.value,
+                interp: k.key.interp,
+            })
+            .collect(),
+    }
+}
+
 /// A drag of the selected keys: where it started and how many frames it
 /// has moved them so far, polled from the pointer each frame because the
 /// key widgets change ids as they move.
@@ -282,6 +316,8 @@ pub struct Timeline {
     grab: Option<GraphGrab>,
     /// The keys last copied or cut, for Ctrl+V.
     clip: Vec<ClipKey>,
+    /// Keys asked to be saved as a template, until the editor takes them.
+    to_template: Option<AnimTemplate>,
 }
 
 /// A drag of the selected keys in the graph: frames and value moved so far.
@@ -349,6 +385,7 @@ impl Default for Timeline {
             graph_range: None,
             grab: None,
             clip: Vec::new(),
+            to_template: None,
         }
     }
 }
@@ -553,6 +590,11 @@ enum Edit {
     /// the playhead, the rest as far after it as they were, times scaled
     /// by this (a layer's speed when pasting through a composition).
     Paste(f32),
+    /// The same with these keys in place of the clipboard (a template
+    /// from the Templates palette).
+    Insert(Vec<ClipKey>, f32),
+    /// Hand the selected keys to the Templates palette to be named.
+    SaveTemplate,
     /// Move the selected keys' values.
     Offset(f32),
     /// Place a bezier handle: the key's out handle (true) or the handle
@@ -593,6 +635,7 @@ fn describe(e: &Edit) -> Option<String> {
         Edit::Copy => "copied the selected keys".into(),
         Edit::Cut => "cut the selected keys".into(),
         Edit::Paste(_) => "pasted keys at the playhead".into(),
+        Edit::Insert(..) => "inserted a template at the playhead".into(),
         Edit::InsertFrames(n) => format!("inserted {n} frame(s)"),
         Edit::RemoveFrames(n) => format!("removed {n} frame(s)"),
         Edit::LayerAdd(source) => format!("added a layer of {source:?}"),
@@ -606,6 +649,7 @@ fn describe(e: &Edit) -> Option<String> {
         | Edit::PartValue(..)
         | Edit::Duration(_)
         | Edit::WorkArea(_)
+        | Edit::SaveTemplate
         | Edit::JumpKey(..)
         | Edit::Move(_)
         | Edit::Offset(_)
@@ -3729,6 +3773,7 @@ impl Timeline {
         let e = match e {
             Edit::Move(n) => Edit::Move((n as f32 / fps.max(1.0) * speed * sfps).round() as i64),
             Edit::Paste(k) => Edit::Paste(k * speed),
+            Edit::Insert(clip, k) => Edit::Insert(clip, k * speed),
             Edit::SetHandle(k, out, (dt, dv)) => Edit::SetHandle(k, out, (dt * speed, dv)),
             other => other,
         };
@@ -3775,6 +3820,8 @@ impl Timeline {
             | Edit::Copy
             | Edit::Cut
             | Edit::Paste(_)
+            | Edit::Insert(..)
+            | Edit::SaveTemplate
             | Edit::Offset(_)
             | Edit::SetHandle(..)
             | Edit::ToggleKey(..)
@@ -4079,6 +4126,18 @@ impl Timeline {
                 edits.push(Edit::Paste(1.0));
                 ui.close();
             }
+            ui.separator();
+            if ui
+                .add_enabled(!selected.is_empty(), egui::Button::new(tr("Save keys as template…")))
+                .on_hover_text(tr(
+                    "Keep the selected keys under a name in the Templates palette, to insert \
+                     at the playhead on any model with the same parameters",
+                ))
+                .clicked()
+            {
+                edits.push(Edit::SaveTemplate);
+                ui.close();
+            }
         });
         resp.double_clicked()
     }
@@ -4087,6 +4146,17 @@ impl Timeline {
     /// earliest of them. False, and the clipboard untouched, when none are
     /// selected.
     fn copy_keys(&mut self, a: &Animation, fps: f32) -> bool {
+        let clip = self.selected_clip(a, fps);
+        if clip.is_empty() {
+            return false;
+        }
+        self.clip = clip;
+        true
+    }
+
+    /// The selected keys of a scene, each with its time from the earliest
+    /// of them.
+    fn selected_clip(&self, a: &Animation, fps: f32) -> Vec<ClipKey> {
         let mut clip: Vec<ClipKey> = Vec::new();
         for c in &a.curves {
             let t = tgt(c.target);
@@ -4097,15 +4167,110 @@ impl Timeline {
                 }
             }
         }
-        if clip.is_empty() {
-            return false;
-        }
         let t0 = clip.iter().map(|k| k.dt).fold(f32::MAX, f32::min);
         for k in &mut clip {
             k.dt -= t0;
         }
-        self.clip = clip;
-        true
+        clip
+    }
+
+    /// Put a template's keys at the playhead of what is on show, through
+    /// the same paste as Ctrl+V, as one undo step. How many keys landed, or
+    /// None when nothing on show takes keys (no scene, or a composition
+    /// with no layer's keys open).
+    pub fn insert_template(
+        &mut self,
+        s: &mut Session,
+        t: &AnimTemplate,
+        tp: &mut Transport,
+    ) -> Option<usize> {
+        let clip = clip_of(t);
+        match s.current_comp {
+            Some(ci) => {
+                let fps = s.compositions.get(ci)?.fps.max(1.0);
+                self.edit_layer?;
+                self.selected.clear();
+                self.apply_comp(s, ci, Edit::Insert(clip, 1.0), tp, fps);
+            }
+            None => {
+                let ai = s.current_anim?;
+                let fps = s.animations.get(ai)?.fps.max(1.0);
+                self.selected.clear();
+                self.apply(s, ai, Edit::Insert(clip, 1.0), tp, fps);
+            }
+        }
+        Some(self.selected.len())
+    }
+
+    /// Keys picked for Save keys as template, to be named and written by
+    /// the Templates palette.
+    pub fn take_template(&mut self) -> Option<AnimTemplate> {
+        self.to_template.take()
+    }
+
+    /// Land `clip` with its earliest key at the playhead and the rest as
+    /// far after it as they were, times scaled by `speed`. A key only goes
+    /// on a curve the model could drive; it replaces a key on its frame,
+    /// makes the row when the scene lacks it, and the scene grows to reach
+    /// it. What landed ends up selected.
+    fn paste(
+        &mut self,
+        s: &mut Session,
+        ai: usize,
+        clip: &[ClipKey],
+        speed: f32,
+        tp: &mut Transport,
+        fps: f32,
+    ) {
+        if clip.is_empty() || !speed.is_finite() || speed <= 0.0 {
+            return;
+        }
+        let model = s.puppet.model();
+        // a key only goes where its curve could drive something
+        let known = |t: u8, id: &str| match t {
+            0 => model.parameters.iter().any(|p| p.id == id),
+            1 => model.parts.iter().any(|p| p.id == id),
+            _ => true,
+        };
+        let Some(a) = s.animations.get_mut(ai) else { return };
+        let at = (*tp.time * fps).round() / fps;
+        let frame_of = |t: f32| (t * fps).round() as i64;
+        self.remember(ai, a, None);
+        let mut pasted = BTreeSet::new();
+        let mut end = a.duration;
+        for ck in clip {
+            if !known(ck.target, &ck.id) {
+                continue;
+            }
+            let frame = frame_of(at + ck.dt * speed).max(0);
+            let time = frame as f32 / fps;
+            let ci = match a.curves.iter().position(|c| tgt(c.target) == ck.target && c.id == ck.id)
+            {
+                Some(i) => i,
+                None => {
+                    a.curves.push(Curve {
+                        target: target_of(ck.target),
+                        id: ck.id.clone(),
+                        keys: Vec::new(),
+                        fade_in: None,
+                        fade_out: None,
+                    });
+                    a.curves.len().saturating_sub(1)
+                }
+            };
+            let Some(c) = a.curves.get_mut(ci) else { continue };
+            // a pasted key takes the place of any key on its frame
+            c.keys.retain(|k| frame_of(k.time) != frame);
+            c.keys.push(Key { time, ..ck.key });
+            c.keys.sort_by(|x, y| x.time.total_cmp(&y.time));
+            end = end.max(time);
+            pasted.insert(KeyRef { target: ck.target, id: ck.id.clone(), frame });
+        }
+        // the scene grows to hold what was pasted past its end
+        a.duration = end;
+        self.selected = pasted;
+        s.modified = true;
+        *tp.applied = f32::NAN;
     }
 
     fn apply(&mut self, s: &mut Session, ai: usize, e: Edit, tp: &mut Transport, fps: f32) {
@@ -4223,58 +4388,18 @@ impl Timeline {
                 }
             }
             Edit::Paste(speed) => {
-                if self.clip.is_empty() || !speed.is_finite() || speed <= 0.0 {
-                    return;
+                // the clipboard is kept, so the same keys paste again
+                let clip = std::mem::take(&mut self.clip);
+                self.paste(s, ai, &clip, speed, tp, fps);
+                self.clip = clip;
+            }
+            Edit::Insert(clip, speed) => self.paste(s, ai, &clip, speed, tp, fps),
+            Edit::SaveTemplate => {
+                let Some(a) = s.animations.get(ai) else { return };
+                let clip = self.selected_clip(a, fps);
+                if !clip.is_empty() {
+                    self.to_template = Some(template_of(&clip, fps));
                 }
-                let model = s.puppet.model();
-                // a key only goes where its curve could drive something
-                let known = |t: u8, id: &str| match t {
-                    0 => model.parameters.iter().any(|p| p.id == id),
-                    1 => model.parts.iter().any(|p| p.id == id),
-                    _ => true,
-                };
-                let Some(a) = s.animations.get_mut(ai) else { return };
-                let at = (*tp.time * fps).round() / fps;
-                let frame_of = |t: f32| (t * fps).round() as i64;
-                self.remember(ai, a, None);
-                let mut pasted = BTreeSet::new();
-                let mut end = a.duration;
-                for ck in &self.clip {
-                    if !known(ck.target, &ck.id) {
-                        continue;
-                    }
-                    let frame = frame_of(at + ck.dt * speed).max(0);
-                    let time = frame as f32 / fps;
-                    let ci = match a
-                        .curves
-                        .iter()
-                        .position(|c| tgt(c.target) == ck.target && c.id == ck.id)
-                    {
-                        Some(i) => i,
-                        None => {
-                            a.curves.push(Curve {
-                                target: target_of(ck.target),
-                                id: ck.id.clone(),
-                                keys: Vec::new(),
-                                fade_in: None,
-                                fade_out: None,
-                            });
-                            a.curves.len().saturating_sub(1)
-                        }
-                    };
-                    let Some(c) = a.curves.get_mut(ci) else { continue };
-                    // a pasted key takes the place of any key on its frame
-                    c.keys.retain(|k| frame_of(k.time) != frame);
-                    c.keys.push(Key { time, ..ck.key });
-                    c.keys.sort_by(|x, y| x.time.total_cmp(&y.time));
-                    end = end.max(time);
-                    pasted.insert(KeyRef { target: ck.target, id: ck.id.clone(), frame });
-                }
-                // the scene grows to hold what was pasted past its end
-                a.duration = end;
-                self.selected = pasted;
-                s.modified = true;
-                *tp.applied = f32::NAN;
             }
             Edit::Move(delta) => {
                 let Some(a) = s.animations.get_mut(ai) else { return };
@@ -4690,6 +4815,94 @@ mod tests {
         assert_eq!(frames(&a.curves[2]), vec![(45, 2.0)]);
         assert_eq!(frames(&a.curves[1]), vec![(0, 1.0)]);
         assert!((a.duration - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_template_lands_at_the_playhead_on_the_ids_the_model_has() {
+        let mut s = session_with(&["ParamEyeLOpen", "ParamEyeROpen"]);
+        let mut a =
+            Animation { name: "a".into(), fps: 30.0, duration: 2.0, ..Animation::default() };
+        a.curves.push(curve("ParamEyeLOpen", &[(0.0, 1.0, Interp::Auto)]));
+        s.animations.push(a);
+        s.current_anim = Some(0);
+        s.current_comp = None;
+        let key = |id: &str, time: f32, value: f32, interp: Interp| TemplateKey {
+            target: CurveTarget::Parameter,
+            id: id.into(),
+            time,
+            value,
+            interp,
+        };
+        let t = AnimTemplate {
+            name: "blink".into(),
+            fps: 24.0,
+            keys: vec![
+                key("ParamEyeLOpen", 0.0, 1.0, Interp::Auto),
+                key("ParamEyeLOpen", 0.1, 0.0, Interp::Linear),
+                key("ParamEyeROpen", 0.1, 0.0, Interp::Stepped),
+                key("ParamTail", 0.0, 0.5, Interp::Auto),
+            ],
+        };
+        let mut tl = Timeline::default();
+        let (mut time, mut playing, mut autokey, mut applied, mut sel) =
+            (0.5f32, false, false, 0.0f32, None);
+        let mut tp = Transport {
+            time: &mut time,
+            playing: &mut playing,
+            autokey: &mut autokey,
+            applied: &mut applied,
+            sel_param: &mut sel,
+        };
+        assert_eq!(tl.insert_template(&mut s, &t, &mut tp), Some(3));
+        let a = &s.animations[0];
+        // frame 15 is the playhead, frame 18 is 0.1 s after it
+        assert_eq!(frames(&a.curves[0]), vec![(0, 1.0), (15, 1.0), (18, 0.0)]);
+        assert_eq!(a.curves[0].keys[2].interp, Interp::Linear);
+        // the right eye's row is made; the tail is not in the model
+        assert_eq!(a.curves.len(), 2);
+        assert_eq!(a.curves[1].id, "ParamEyeROpen");
+        assert_eq!(frames(&a.curves[1]), vec![(18, 0.0)]);
+        assert_eq!(a.curves[1].keys[0].interp, Interp::Stepped);
+        assert_eq!(tl.undo.len(), 1);
+        // the clipboard is not touched by a template
+        assert!(tl.clip.is_empty());
+        // and one undo takes the whole insert back
+        assert!(tl.undo(&mut s));
+        assert_eq!(s.animations[0].curves.len(), 1);
+        assert_eq!(frames(&s.animations[0].curves[0]), vec![(0, 1.0)]);
+    }
+
+    #[test]
+    fn selected_keys_become_a_template_with_times_from_the_first() {
+        let mut s = session_with(&["A"]);
+        let mut a =
+            Animation { name: "a".into(), fps: 30.0, duration: 2.0, ..Animation::default() };
+        a.curves.push(curve("A", &[(0.5, 0.0, Interp::Auto), (1.0, 1.0, Interp::Linear)]));
+        s.animations.push(a);
+        let mut tl = Timeline {
+            selected: [15, 30]
+                .into_iter()
+                .map(|frame| KeyRef { target: 0, id: "A".into(), frame })
+                .collect(),
+            ..Default::default()
+        };
+        let (mut time, mut playing, mut autokey, mut applied, mut sel) =
+            (0.0f32, false, false, 0.0f32, None);
+        let mut tp = Transport {
+            time: &mut time,
+            playing: &mut playing,
+            autokey: &mut autokey,
+            applied: &mut applied,
+            sel_param: &mut sel,
+        };
+        tl.apply(&mut s, 0, Edit::SaveTemplate, &mut tp, 30.0);
+        let t = tl.take_template().unwrap();
+        assert_eq!(t.keys.len(), 2);
+        assert!((t.keys[0].time - 0.0).abs() < 1e-6 && (t.keys[1].time - 0.5).abs() < 1e-6);
+        assert_eq!(t.keys[1].interp, Interp::Linear);
+        assert!(tl.take_template().is_none());
+        // saving changes nothing in the scene
+        assert!(tl.undo.is_empty());
     }
 
     #[test]

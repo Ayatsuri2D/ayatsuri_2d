@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod anim_templates;
 mod api;
 mod atlas;
 mod audio;
