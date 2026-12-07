@@ -284,6 +284,44 @@ pub fn mirror_partner(pts: &[Pos2], i: usize, axis_x: f32, tol: f32) -> Option<u
         .map(|(j, _)| j)
 }
 
+/// Mirror Edit across objects: how `other`'s points pair with `pts`
+/// reflected across the vertical axis at `axis_x`, when each reflection has
+/// a point of `other` within `tol`. Returns, per point of `pts`, its
+/// partner in `other`, and the mean distance, to pick the closest of
+/// several candidates.
+pub fn twin_pairs(
+    pts: &[Pos2],
+    other: &[Pos2],
+    axis_x: f32,
+    tol: f32,
+) -> Option<(Vec<usize>, f32)> {
+    if pts.is_empty() || pts.len() != other.len() {
+        return None;
+    }
+    let mut pairs = Vec::with_capacity(pts.len());
+    let mut sum = 0.0;
+    for p in pts {
+        let want = pos2(2.0 * axis_x - p.x, p.y);
+        let (j, d) = other
+            .iter()
+            .enumerate()
+            .map(|(j, q)| (j, q.distance(want)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        if d > tol {
+            return None;
+        }
+        pairs.push(j);
+        sum += d;
+    }
+    Some((pairs, sum / pts.len() as f32))
+}
+
+/// Whether points lie on both sides of the axis (beyond `tol`): such an
+/// object mirrors onto itself, as `mirror_moves` does.
+pub fn straddles(pts: &[Pos2], axis_x: f32, tol: f32) -> bool {
+    pts.iter().any(|p| p.x < axis_x - tol) && pts.iter().any(|p| p.x > axis_x + tol)
+}
+
 impl PointState {
     /// Point selection belongs to one object; switching objects drops it.
     pub fn bind(&mut self, owner: (u8, usize)) {
@@ -738,6 +776,22 @@ pub fn point_in_polygon(p: Pos2, poly: &[Pos2]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_twin_pairs_each_point_with_its_reflection() {
+        // left eye at x 10..20, right eye mirrored about x = 50, listed in
+        // another order and a little off
+        let left = [pos2(10.0, 5.0), pos2(20.0, 5.0), pos2(15.0, 9.0)];
+        let right = [pos2(85.0, 9.2), pos2(90.0, 5.0), pos2(80.5, 5.0)];
+        let (pairs, err) = twin_pairs(&left, &right, 50.0, 2.0).unwrap();
+        assert_eq!(pairs, vec![1, 2, 0]);
+        assert!(err < 0.5);
+        // too far off, or a different count, is no twin
+        assert!(twin_pairs(&left, &right, 52.0, 2.0).is_none());
+        assert!(twin_pairs(&left, &right[..2], 50.0, 2.0).is_none());
+        assert!(!straddles(&left, 50.0, 1.0));
+        assert!(straddles(&[pos2(40.0, 0.0), pos2(60.0, 0.0)], 50.0, 1.0));
+    }
 
     #[test]
     fn shift_keeps_a_handle_level_or_upright() {
