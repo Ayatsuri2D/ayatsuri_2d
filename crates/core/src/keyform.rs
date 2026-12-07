@@ -4,7 +4,9 @@
 // form. Every function leaves the model untouched when it returns false or
 // None.
 
-use ayatsuri_format::model::{ArtMesh, Binding, BlendShape, BoneData, DeformerKind, Model};
+use ayatsuri_format::model::{
+    ArtMesh, Binding, BlendShape, BoneData, DeformerKind, Model, Parameter,
+};
 
 use crate::edit::{KeySrc, Target, axis_lens, product, remap, with_object};
 
@@ -397,13 +399,20 @@ pub fn adjust_key(model: &mut Model, target: Target, param: usize, from: f32, to
 
 /// The palette's Change: move a binding from one parameter to another the
 /// object is not bound on yet. Keys outside the new range are clamped
-/// proportionally into it.
+/// proportionally into it. A blend shape moves the same way, onto another
+/// blend-shape parameter the object has no shape on yet.
 pub fn change_parameter(model: &mut Model, target: Target, from: usize, to: usize) -> bool {
     let (Some(a), Some(b)) =
         (model.parameters.get(from).cloned(), model.parameters.get(to).cloned())
     else {
         return false;
     };
+    if from == to || a.blend_shape != b.blend_shape {
+        return false;
+    }
+    if a.blend_shape {
+        return change_shape_parameter(model, target, (from, &a), (to, &b));
+    }
     let Some(binding) = (match target {
         Target::ArtMesh(i) => model.art_meshes.get_mut(i).map(|m| &mut m.binding),
         Target::Deformer(i) => model.deformers.get_mut(i).map(|d| &mut d.binding),
@@ -425,6 +434,35 @@ pub fn change_parameter(model: &mut Model, target: Target, from: usize, to: usiz
             *k = b.min + (*k - a.min) / span * (b.max - b.min);
         }
     }
+    true
+}
+
+fn change_shape_parameter(
+    model: &mut Model,
+    target: Target,
+    (from, a): (usize, &Parameter),
+    (to, b): (usize, &Parameter),
+) -> bool {
+    let Some(list) = crate::shapes::shapes_mut(model, target) else { return false };
+    if list.iter().any(|x| x.parameter as usize == to) {
+        return false;
+    }
+    let Some(shape) = list.iter_mut().find(|x| x.parameter as usize == from) else {
+        return false;
+    };
+    let mut keys = shape.keys.clone();
+    if !keys.iter().all(|k| *k >= b.min - 1e-5 && *k <= b.max + 1e-5) {
+        let span = (a.max - a.min).abs().max(1e-6);
+        for k in &mut keys {
+            *k = b.min + (*k - a.min) / span * (b.max - b.min);
+        }
+    }
+    // a shape's keys never sit on 0, where its weight is nothing
+    if keys.iter().any(|k| k.abs() < 1e-5) {
+        return false;
+    }
+    shape.parameter = to as u32;
+    shape.keys = keys;
     true
 }
 
@@ -804,6 +842,36 @@ mod tests {
         assert_eq!(m.art_meshes[0].binding.axes[0].keys, vec![-1.0, 0.0, 0.5]);
         // already bound on Y, so X cannot become Y
         assert!(!change_parameter(&mut m, Target::ArtMesh(0), 0, 1));
+    }
+
+    #[test]
+    fn change_moves_a_blend_shape_onto_another_shape_parameter() {
+        let mut m = model();
+        let shape = |id: &str| Parameter { blend_shape: true, ..param(id, 0.0, 0.0, 1.0) };
+        m.parameters.push(shape("BrowL"));
+        m.parameters.push(shape("BrowR"));
+        m.art_meshes[0].blend_shapes.push(BlendShape {
+            parameter: 2,
+            keys: vec![1.0],
+            positions: vec![0.5; 6],
+            ..Default::default()
+        });
+        // a shape never lands on a normal parameter, nor a binding on a shape one
+        assert!(!change_parameter(&mut m, Target::ArtMesh(0), 2, 0));
+        assert!(!change_parameter(&mut m, Target::ArtMesh(0), 0, 3));
+        assert!(change_parameter(&mut m, Target::ArtMesh(0), 2, 3));
+        let s = &m.art_meshes[0].blend_shapes[0];
+        assert_eq!(
+            (s.parameter, s.keys.clone(), s.positions.clone()),
+            (3, vec![1.0], vec![0.5; 6])
+        );
+        // the object already has a shape on BrowR
+        m.art_meshes[0].blend_shapes.push(BlendShape {
+            parameter: 2,
+            keys: vec![1.0],
+            ..Default::default()
+        });
+        assert!(!change_parameter(&mut m, Target::ArtMesh(0), 2, 3));
     }
 
     #[test]
