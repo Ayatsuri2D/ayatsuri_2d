@@ -28,6 +28,10 @@
   itself, as before (#70).
 
 ### Fixed
+- **Inherited clipping could paint white over the face in the export**
+  (#83, thanks KNN-07). The hidden mask helpers copied their source's
+  blend-shape opacities, so a tracked parameter could fade a helper in.
+  Their blend shapes now keep them at zero opacity.
 - **Delete glue on the yellow Glue tag did nothing** (#82). The tag's
   right-click item only selected the glue; it now deletes it, as one undo
   step.
