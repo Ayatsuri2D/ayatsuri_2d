@@ -23,6 +23,9 @@
   itself, as before (#70).
 
 ### Fixed
+- **Delete glue on the yellow Glue tag did nothing** (#82). The tag's
+  right-click item only selected the glue; it now deletes it, as one undo
+  step.
 - **Paste Form mirrored turned the art over.** It pasted the copied key
   and then flipped it, so a warp's columns came out reversed and the art
   inside was mirrored, the same as Flip. The copied shape is now mirrored
