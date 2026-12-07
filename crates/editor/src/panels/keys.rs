@@ -407,11 +407,11 @@ impl EditorUi {
         let can_keys = self.edit_target().is_some();
         let cmd = match id {
             "keys-min-max" if can_keys => {
-                self.add_keys_to_selection(vec![meta.min, meta.max]);
+                self.add_keys_on_picked(super::edit_actions::KeysAt::MinMax);
                 None
             }
             "keys-min-default-max" if can_keys => {
-                self.add_keys_to_selection(vec![meta.min, meta.default, meta.max]);
+                self.add_keys_on_picked(super::edit_actions::KeysAt::MinDefaultMax);
                 None
             }
             "key-add-single" if can_keys => Some(ParamCmd::AddSingle(pi, value)),

@@ -5876,6 +5876,35 @@ mod key_cmd_tests {
     }
 
     #[test]
+    fn keys_go_on_every_picked_parameter_in_one_step() {
+        let mut ed = editor();
+        if let Some(s) = ed.session.as_mut() {
+            s.edit(|m| {
+                m.parameters.push(Parameter {
+                    id: "Q".into(),
+                    min: 0.0,
+                    max: 10.0,
+                    default: 0.0,
+                    repeat: false,
+                    decimals: 3,
+                    blend_shape: false,
+                });
+                true
+            });
+            s.param_picked = vec![0, 1];
+        }
+        ed.selected = Some(Sel::Mesh(0));
+        ed.sel_param = Some(0);
+        let undo_before = ed.session.as_ref().unwrap().undo_depth();
+        ed.add_keys_on_picked(edit_actions::KeysAt::MinMax);
+        let s = ed.session.as_ref().unwrap();
+        let axes = &s.puppet.model().art_meshes[0].binding.axes;
+        let q = axes.iter().find(|a| a.parameter == 1).expect("Q got keys");
+        assert_eq!(q.keys, [0.0, 10.0], "each parameter at its own min and max");
+        assert_eq!(s.undo_depth(), undo_before + 1, "one undo step");
+    }
+
+    #[test]
     fn shortcuts_show_punctuation_as_its_symbol_and_read_back() {
         let sc = |m, k| egui::KeyboardShortcut::new(m, k);
         assert_eq!(format_shortcut(&sc(egui::Modifiers::NONE, egui::Key::OpenBracket)), "[");

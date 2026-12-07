@@ -285,22 +285,16 @@ impl EditorUi {
             let unbind = ui
                 .add_enabled(have_target, egui::Button::new(egui_phosphor::regular::LINK_BREAK))
                 .on_hover_text(crate::i18n::tr("Remove the whole binding"));
-            if let Some(param) = self.sel_param
-                && let Some(meta) = self
-                    .session
-                    .as_ref()
-                    .and_then(|s| s.puppet.model().parameters.get(param).cloned())
-            {
-                let current =
-                    self.session.as_ref().map(|s| s.puppet.value(param)).unwrap_or(meta.default);
+            if self.sel_param.is_some() {
+                use edit_actions::KeysAt;
                 if two.clicked() {
-                    self.add_keys_to_selection(vec![meta.min, meta.max]);
+                    self.add_keys_on_picked(KeysAt::MinMax);
                 }
                 if three.clicked() {
-                    self.add_keys_to_selection(vec![meta.min, meta.default, meta.max]);
+                    self.add_keys_on_picked(KeysAt::MinDefaultMax);
                 }
                 if one.clicked() {
-                    self.add_keys_to_selection(vec![current]);
+                    self.add_keys_on_picked(KeysAt::Current);
                 }
                 if minus.clicked() {
                     self.delete_key_on_selection();
