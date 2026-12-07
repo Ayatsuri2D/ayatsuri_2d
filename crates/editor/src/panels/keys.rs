@@ -870,10 +870,11 @@ impl EditorUi {
         self.paste_form_mirrored(None);
     }
 
-    /// Paste Form, then the pasted key mirrored across the object's own
-    /// centre when `mirror` says so (horizontally on true, vertically on
-    /// false), as Flip Key would: Cubism's Paste Form Special with Invert
-    /// Coordinates. One undo step.
+    /// Paste Form, mirrored when `mirror` says so (horizontally on true,
+    /// vertically on false): the copied shape comes across mirrored and set
+    /// where the key's shape is, each point taking the copied point that
+    /// mirrors onto it, so a left eye's key pastes onto the right eye
+    /// without turning its art over. One undo step.
     pub(super) fn paste_form_mirrored(&mut self, mirror: Option<bool>) {
         let (Some(s), Some((kind, from))) = (&mut self.session, &self.form_clip) else { return };
         let (target, now) = match (self.selected, kind) {
@@ -898,6 +899,21 @@ impl EditorUi {
             log::warn!("the parameters are between keys: move them onto a key to paste a form");
             return;
         };
+        let grid = match target {
+            ayatsuri_core::edit::Target::Deformer(d) => {
+                s.puppet.warp_grid(d).map(|(_, rows, cols)| (rows, cols))
+            }
+            _ => None,
+        };
+        let from = match mirror {
+            Some(h) => {
+                let Some(m) = ayatsuri_core::keyform::mirrored_form(from, &now, h, grid) else {
+                    return;
+                };
+                m
+            }
+            None => from.clone(),
+        };
         let moves: Vec<(usize, f32, f32)> = from
             .chunks(2)
             .zip(now.chunks(2))
@@ -907,25 +923,14 @@ impl EditorUi {
                 _ => None,
             })
             .collect();
-        if s.edit(|m| {
-            let pasted = match target {
-                ayatsuri_core::edit::Target::ArtMesh(mi) => {
-                    ayatsuri_core::edit::move_vertices_in(m, mi, Some(k), &moves)
-                }
-                ayatsuri_core::edit::Target::Deformer(d) => {
-                    ayatsuri_core::edit::move_warp_points(m, d, Some(k), &moves)
-                }
-                _ => false,
-            };
-            // mirrored: the pasted key flips across the object's own
-            // centre, as Flip Key would right after
-            match mirror {
-                Some(h) => {
-                    let flipped = ayatsuri_core::edit::flip_keyform(m, target, k, h);
-                    pasted || flipped
-                }
-                None => pasted,
+        if s.edit(|m| match target {
+            ayatsuri_core::edit::Target::ArtMesh(mi) => {
+                ayatsuri_core::edit::move_vertices_in(m, mi, Some(k), &moves)
             }
+            ayatsuri_core::edit::Target::Deformer(d) => {
+                ayatsuri_core::edit::move_warp_points(m, d, Some(k), &moves)
+            }
+            _ => false,
         }) {
             match mirror {
                 Some(true) => log::info!("form pasted mirrored horizontally into keyform {k}"),
