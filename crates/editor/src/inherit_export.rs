@@ -415,7 +415,7 @@ mod tests {
     fn helper_blend_shapes_move_without_showing_the_helper() {
         let mut src = quad("mask", 0.0, 4.0, 1.0, vec![]);
         let mut moved = src.positions.clone();
-        for xy in moved.chunks_exact_mut(2) {
+        for xy in moved.as_chunks_mut::<2>().0 {
             xy[0] += 1.0;
         }
         src.blend_shapes.push(ayatsuri_format::model::BlendShape {
