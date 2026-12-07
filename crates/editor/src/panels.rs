@@ -1927,8 +1927,8 @@ impl Default for EditorUi {
             mesh_locked: std::collections::HashSet::new(),
 
             part_collapsed: std::collections::HashSet::new(),
-            part_eyes: Default::default(),
-            def_eyes: Default::default(),
+            part_eyes: eye_paint::EyePaint::new("parts"),
+            def_eyes: eye_paint::EyePaint::new("deformers"),
             crash: None,
             last_autosave: std::time::Instant::now(),
             new_param: None,

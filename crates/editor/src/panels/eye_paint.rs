@@ -32,6 +32,10 @@ pub(super) struct EyePaint {
     /// The pointer at the end of the last frame, so a quick drag still
     /// reaches the rows it skipped between two frames.
     last: Option<Pos2>,
+    /// Which palette this column belongs to. A mesh has a row in both the
+    /// Parts and the Deformer palette; with one widget id for both, egui
+    /// keeps only the later rect and the other eye never gets the click.
+    palette: &'static str,
 }
 
 /// The pointer as the eye column needs it for one frame.
@@ -55,6 +59,10 @@ impl EyePointer {
 }
 
 impl EyePaint {
+    pub(super) fn new(palette: &'static str) -> Self {
+        EyePaint { palette, ..Default::default() }
+    }
+
     /// Start of a frame: a drag whose button came up ends here.
     pub(super) fn begin(&mut self, ptr: EyePointer) {
         if !ptr.down && !ptr.pressed {
@@ -114,7 +122,7 @@ impl EyePaint {
         paint_eye(ui, rect, own, effective);
         // click_and_drag so a drag from the eye stays with the eye column
         // instead of picking the row up for drag and drop
-        let id = egui::Id::new(("palette-eye", key));
+        let id = egui::Id::new(("palette-eye", self.palette, key));
         let resp = ui.interact(rect, id, Sense::click_and_drag());
         let pressed_here =
             ptr.pressed && resp.hovered() && ptr.pos.is_some_and(|p| rect.contains(p));
