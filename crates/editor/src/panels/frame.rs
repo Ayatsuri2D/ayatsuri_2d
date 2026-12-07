@@ -986,14 +986,7 @@ impl EditorUi {
                             .clicked()
                         {
                             ui.close();
-                            if let Some(param) = self.sel_param
-                                && let Some(meta) = self
-                                    .session
-                                    .as_ref()
-                                    .and_then(|s| s.puppet.model().parameters.get(param).cloned())
-                            {
-                                self.add_keys_to_selection(vec![meta.min, meta.max]);
-                            }
+                            self.add_keys_on_picked(super::edit_actions::KeysAt::MinMax);
                         }
                         if ui
                             .add_enabled(
@@ -1005,14 +998,7 @@ impl EditorUi {
                             .clicked()
                         {
                             ui.close();
-                            if let Some(param) = self.sel_param
-                                && let Some(meta) = self
-                                    .session
-                                    .as_ref()
-                                    .and_then(|s| s.puppet.model().parameters.get(param).cloned())
-                            {
-                                self.add_keys_to_selection(vec![meta.min, meta.default, meta.max]);
-                            }
+                            self.add_keys_on_picked(super::edit_actions::KeysAt::MinDefaultMax);
                         }
                         if ui
                             .add_enabled(

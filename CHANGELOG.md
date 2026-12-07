@@ -2,6 +2,11 @@
 
 ## Unreleased
 ### Added
+- **Keys on several parameters at once** (#84). Ctrl or Shift click
+  parameters in the Parameters palette, then the key buttons (••+, •••+,
+  •+, •−, unbind), the Modeling menu and their shortcuts work on all of
+  them, each at its own min, default, max or current value, as one undo
+  step.
 - **Animation templates.** Select keys on the Timeline, right-click one
   and choose Save keys as template… to keep them under a name. The new
   Templates palette (beside the Timeline in the Animation workspace, or

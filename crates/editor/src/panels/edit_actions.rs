@@ -5,6 +5,14 @@
 
 use super::*;
 
+/// Where the toolbar and menu put keys on each picked parameter.
+#[derive(Clone, Copy)]
+pub(super) enum KeysAt {
+    MinMax,
+    MinDefaultMax,
+    Current,
+}
+
 impl EditorUi {
     // ---- Parameter palette -------------------------------------------------
 
@@ -27,26 +35,48 @@ impl EditorUi {
     /// Add keys on the selected parameter to every selected object (the
     /// whole mesh pick, as Cubism does), as one undo step.
     pub(super) fn add_keys_to_selection(&mut self, values: Vec<f32>) {
+        let Some(param) = self.sel_param else {
+            log::warn!("select a parameter before adding keys");
+            return;
+        };
+        self.add_keys_on(vec![(param, values)]);
+    }
+
+    /// The toolbar and menu keys: on every picked parameter (Ctrl or Shift
+    /// click), each at its own min, default, max or current value.
+    pub(super) fn add_keys_on_picked(&mut self, at: KeysAt) {
+        let Some(param) = self.sel_param else {
+            log::warn!("select a parameter before adding keys");
+            return;
+        };
+        let Some(s) = &self.session else { return };
+        let plan = self
+            .picked_with(param)
+            .into_iter()
+            .filter_map(|pi| {
+                let p = s.puppet.model().parameters.get(pi)?;
+                let values = match at {
+                    KeysAt::MinMax => vec![p.min, p.max],
+                    KeysAt::MinDefaultMax => vec![p.min, p.default, p.max],
+                    KeysAt::Current => vec![s.puppet.value(pi)],
+                };
+                Some((pi, values))
+            })
+            .collect();
+        self.add_keys_on(plan);
+    }
+
+    fn add_keys_on(&mut self, plan: Vec<(usize, Vec<f32>)>) {
         let targets = self.param_targets();
         if targets.is_empty() {
             log::warn!("select an object before adding keys");
             return;
         }
-        let Some(param) = self.sel_param else {
-            log::warn!("select a parameter before adding keys");
-            return;
-        };
         // the distinct keys only: Min, Default and Max is two keys on a
         // parameter whose default sits on an end, and the log says which
-        let values = distinct_keys(&values);
+        let plan: Vec<(usize, Vec<f32>)> =
+            plan.into_iter().map(|(pi, v)| (pi, distinct_keys(&v))).collect();
         if let Some(s) = &mut self.session {
-            let (pid, on_end) = s
-                .puppet
-                .model()
-                .parameters
-                .get(param)
-                .map(|p| (p.id.clone(), default_on_end(p.min, p.default, p.max)))
-                .unwrap_or_default();
             // the shapes before the keys, for objects that take an original
             // shape when a key is added
             let shapes = original::shapes_to_take(
@@ -55,7 +85,7 @@ impl EditorUi {
                 ayatsuri_format::model::OriginalHow::KeyAdded,
             );
             let time = original::now();
-            let mut n = 0;
+            let mut counts = vec![0usize; plan.len()];
             s.edit(|m| {
                 for &t in &targets {
                     // taken while it has no keys yet, its first key's shape
@@ -63,11 +93,23 @@ impl EditorUi {
                         let how = ayatsuri_format::model::OriginalHow::KeyAdded;
                         ayatsuri_core::original::record(m, t, p.clone(), how, time);
                     }
-                    n += ayatsuri_core::edit::add_keys(m, t, param, &values) as usize;
+                    for ((param, values), n) in plan.iter().zip(&mut counts) {
+                        *n += ayatsuri_core::edit::add_keys(m, t, *param, values) as usize;
+                    }
                 }
-                n > 0
+                counts.iter().any(|&n| n > 0)
             });
-            if n > 0 {
+            for ((param, values), n) in plan.iter().zip(counts) {
+                if n == 0 {
+                    continue;
+                }
+                let (pid, on_end) = s
+                    .puppet
+                    .model()
+                    .parameters
+                    .get(*param)
+                    .map(|p| (p.id.clone(), default_on_end(p.min, p.default, p.max)))
+                    .unwrap_or_default();
                 let list = values.iter().map(|v| format!("{v}")).collect::<Vec<_>>().join(" and ");
                 match on_end.filter(|_| values.len() == 2) {
                     Some(end) => log::info!(
@@ -79,21 +121,26 @@ impl EditorUi {
         }
     }
 
-    /// Delete the key at the parameter's value from every selected object.
+    /// Delete the key at each picked parameter's value from every selected
+    /// object, as one undo step.
     pub(super) fn delete_key_on_selection(&mut self) {
         let targets = self.param_targets();
         let Some(param) = self.sel_param else { return };
+        let params = self.picked_with(param);
         if let Some(s) = &mut self.session {
-            let at = s.puppet.value(param);
+            let at: Vec<(usize, f32)> = params.iter().map(|&p| (p, s.puppet.value(p))).collect();
             let mut n = 0;
             s.edit(|m| {
                 for &t in &targets {
-                    n += ayatsuri_core::edit::delete_key(m, t, param, at) as usize;
+                    for &(p, v) in &at {
+                        n += ayatsuri_core::edit::delete_key(m, t, p, v) as usize;
+                    }
                 }
                 n > 0
             });
             if n > 0 {
-                log::info!("deleted the key near {at:.3} on {n} object(s)");
+                let near = at.iter().map(|(_, v)| format!("{v:.3}")).collect::<Vec<_>>().join(", ");
+                log::info!("deleted {n} key(s) near {near}");
             } else if targets.is_empty() {
                 log::warn!("Delete Keyform: select the objects whose key to delete first");
             } else {
@@ -105,10 +152,22 @@ impl EditorUi {
     pub(super) fn unbind_selection(&mut self) {
         let Some((target, name)) = self.edit_target() else { return };
         let Some(param) = self.sel_param else { return };
+        let params = self.picked_with(param);
         if let Some(s) = &mut self.session {
-            let default = s.puppet.model().parameters.get(param).map(|p| p.default).unwrap_or(0.0);
-            if s.edit(|m| ayatsuri_core::edit::delete_binding(m, target, param, default)) {
-                log::info!("removed binding for {name}");
+            let model = s.puppet.model();
+            let defaults: Vec<(usize, f32)> = params
+                .iter()
+                .map(|&p| (p, model.parameters.get(p).map(|q| q.default).unwrap_or(0.0)))
+                .collect();
+            let mut n = 0;
+            s.edit(|m| {
+                for &(p, default) in &defaults {
+                    n += ayatsuri_core::edit::delete_binding(m, target, p, default) as usize;
+                }
+                n > 0
+            });
+            if n > 0 {
+                log::info!("removed {n} binding(s) for {name}");
             }
         }
     }
