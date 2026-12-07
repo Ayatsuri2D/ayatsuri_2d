@@ -2283,6 +2283,7 @@ impl EditorUi {
         self.sphere_dialog(ui);
         self.rotate3d_dialog(ui);
         self.export_overwrite_window(ui);
+        self.anim_template_windows(ui);
         self.close_confirm_window(ui);
         self.workspace_windows(ui);
         self.param_edit_window(ui);

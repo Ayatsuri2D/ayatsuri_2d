@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+### Added
+- **Animation templates.** Select keys on the Timeline, right-click one
+  and choose Save keys as template… to keep them under a name. The new
+  Templates palette (beside the Timeline in the Animation workspace, or
+  Window > Templates) has a button for each: one click puts its keys at
+  the playhead, on the rows with the same parameter and part ids, so a
+  blink made once plays on every model, ready for a GIF emote. Keys for
+  ids the model lacks are left out, and each insert is one undo step.
+  Templates are JSON files in the config folder's `anim-templates`, so
+  they can be shared by copying them; subfolders show as groups. The
+  palette has Refresh and Open folder, and right-click on a template
+  deletes it (#69).
+
 ## 0.6.4 (2026-12-04)
 ### Added
 - **Select on a parameter.** Right-click a parameter's name (or its slider)

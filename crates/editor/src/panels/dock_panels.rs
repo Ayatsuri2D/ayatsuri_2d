@@ -49,6 +49,7 @@ impl EditorUi {
             PanelKind::Inspector => self.inspector_panel(ui),
             PanelKind::ToolDetails => self.tool_details_panel(ui),
             PanelKind::Timeline => self.timeline_panel(ui),
+            PanelKind::Templates => self.anim_templates_panel(ui),
             PanelKind::Expressions => {
                 if let Some(s) = &mut self.session {
                     self.expressions.show(ui, s);
@@ -152,6 +153,34 @@ impl EditorUi {
             Some(crate::timeline::Request::ImportAudio) => self.pick_audio(),
             Some(crate::timeline::Request::EditDetails) => self.open_anim_details(),
             None => {}
+        }
+        if let Some(t) = self.timeline.take_template() {
+            self.anim_templates.ask_save(t);
+        }
+    }
+
+    /// The Templates palette: saved runs of keys, inserted at the playhead.
+    pub(super) fn anim_templates_panel(&mut self, ui: &mut Ui) {
+        let Some(s) = &mut self.session else {
+            ui.weak(crate::i18n::tr("No model loaded."));
+            return;
+        };
+        let mut tp = crate::timeline::Transport {
+            time: &mut self.anim_time,
+            playing: &mut self.anim_playing,
+            autokey: &mut self.anim_autokey,
+            applied: &mut self.anim_applied,
+            sel_param: &mut self.sel_param,
+        };
+        if let Some(text) = self.anim_templates.show(ui, s, &mut self.timeline, &mut tp) {
+            set_notice(&mut self.notice, &text);
+        }
+    }
+
+    /// Save Keys as Template and Delete Template.
+    pub(super) fn anim_template_windows(&mut self, ui: &mut Ui) {
+        if let Some(text) = self.anim_templates.windows(ui.ctx()) {
+            set_notice(&mut self.notice, &text);
         }
     }
 

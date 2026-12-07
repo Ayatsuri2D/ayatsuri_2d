@@ -633,6 +633,8 @@ pub struct EditorUi {
     pub(crate) audio_devices: Option<Vec<crate::audio::Device>>,
     /// The Audio Mixer palette's state.
     pub(crate) mixer: crate::mixer::Mixer,
+    /// The animation Templates palette and its dialogs.
+    anim_templates: crate::anim_templates::Palette,
     anim_applied: f32,
     timeline: crate::timeline::Timeline,
     new_anim: Option<AnimNew>,
@@ -1913,6 +1915,7 @@ impl Default for EditorUi {
             audio_at: None,
             audio_devices: None,
             mixer: crate::mixer::Mixer::default(),
+            anim_templates: crate::anim_templates::Palette::default(),
             anim_autokey: true,
             anim_applied: f32::NAN,
             anim_was_playing: false,

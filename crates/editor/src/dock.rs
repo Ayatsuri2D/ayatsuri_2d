@@ -22,12 +22,14 @@ pub enum PanelKind {
     Log,
     Expressions,
     Mixer,
+    /// Animation templates: saved runs of keys, one button each.
+    Templates,
     /// Shown only with Settings > Experimental > Bones on.
     Bones,
 }
 
 impl PanelKind {
-    pub const ALL: [PanelKind; 12] = [
+    pub const ALL: [PanelKind; 13] = [
         PanelKind::Parts,
         PanelKind::Deformers,
         PanelKind::Bones,
@@ -40,6 +42,7 @@ impl PanelKind {
         PanelKind::Log,
         PanelKind::Expressions,
         PanelKind::Mixer,
+        PanelKind::Templates,
     ];
 
     /// Palette names as Cubism Editor spells them.
@@ -56,6 +59,7 @@ impl PanelKind {
             PanelKind::Log => "Log",
             PanelKind::Expressions => "Expression",
             PanelKind::Mixer => "Audio Mixer",
+            PanelKind::Templates => "Templates",
             PanelKind::Bones => "Bones",
         }
     }
@@ -112,7 +116,9 @@ pub fn default_workspace() -> DockNode {
     )
 }
 
-/// The Animation workspace: the View on top, the Timeline across the bottom.
+/// The Animation workspace: the View on top, the Timeline across the bottom
+/// with the Templates palette beside it, so both show at once and a click
+/// on a template lands where the Timeline can be seen.
 pub fn animation_workspace() -> DockNode {
     use PanelKind::*;
     use SplitSize::*;
@@ -123,7 +129,7 @@ pub fn animation_workspace() -> DockNode {
             vsplit(Ratio(0.5), tabs(&[Parts], 0), tabs(&[Deformers, Bones, Log], 0)),
             tabs(&[Viewport], 0),
         ),
-        tabs(&[Timeline, Expressions, Mixer], 0),
+        hsplit(FixedB(220.0), tabs(&[Timeline, Expressions, Mixer], 0), tabs(&[Templates], 0)),
     )
 }
 
