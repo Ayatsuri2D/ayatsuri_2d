@@ -13,6 +13,35 @@
   they can be shared by copying them; subfolders show as groups. The
   palette has Refresh and Open folder, and right-click on a template
   deletes it (#69).
+- **Mirror Edit reaches the other side's object.** With Mirror Edit on,
+  editing a key of a mesh or warp that sits on one side of the axis (a
+  left eye) now moves its twin on the other side (the right eye) the
+  mirrored way, in the twin's key at the same parameter values, as one
+  undo step. The twin is the object of the same kind and point count
+  whose points sit where this one's would mirror, and it must be keyed on
+  the same parameters. An object across the axis still mirrors onto
+  itself, as before (#70).
+
+### Fixed
+- **Paste Form mirrored turned the art over.** It pasted the copied key
+  and then flipped it, so a warp's columns came out reversed and the art
+  inside was mirrored, the same as Flip. The copied shape is now mirrored
+  and set where the key's shape is, each point taking the copied point
+  that mirrors onto it, so a left eye's key pastes onto the right eye
+  with its art the right way round.
+- **Hiding a mesh inside a warp from the Deformer palette.** Its eye did
+  nothing and only picked the row, because the Parts palette's eye for
+  the same mesh took its clicks (#79).
+- **Creating a warp hid another part of the model.** A new deformer goes
+  in beside what it wraps, and the hidden flags of the deformers after it
+  stayed where they were, so a hidden one passed its flag to its
+  neighbour. The flags now follow their deformers, also through paste
+  (#81).
+- **Change on a blend-shape parameter did nothing.** Change now moves an
+  object's blend shape onto another blend-shape parameter it has no shape
+  on yet (#80).
+- **Godot 3: `model_path` showed Null in the Inspector** and could only
+  be set from a script. It now shows and saves like the other properties.
 
 ## 0.6.4 (2026-12-04)
 ### Added
