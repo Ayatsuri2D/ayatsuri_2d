@@ -397,6 +397,71 @@ pub fn adjust_key(model: &mut Model, target: Target, param: usize, from: f32, to
     }
 }
 
+/// Paste Form mirrored: the copied form `from` mirrored across its own
+/// centre and set at the centre of the form it replaces (`now`), each point
+/// taking the copied point that mirrors onto it. The shape comes across
+/// mirrored (a left eye's closed key onto the right eye) while the points
+/// keep their order, so the art is not turned over. `grid` is a warp's
+/// (rows, cols), whose points pair by grid position; a mesh's pair with
+/// the nearest mirrored point. None when the counts differ.
+pub fn mirrored_form(
+    from: &[f32],
+    now: &[f32],
+    horizontal: bool,
+    grid: Option<(u32, u32)>,
+) -> Option<Vec<f32>> {
+    if from.len() != now.len() || from.len() < 2 || !from.len().is_multiple_of(2) {
+        return None;
+    }
+    let pts = |f: &[f32]| -> Vec<(f32, f32)> {
+        f.as_chunks::<2>().0.iter().map(|&[x, y]| (x, y)).collect()
+    };
+    let centre = |p: &[(f32, f32)]| {
+        let (x0, y0, x1, y1) =
+            p.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |(a, b, c, d), &(x, y)| {
+                (a.min(x), b.min(y), c.max(x), d.max(y))
+            });
+        ((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+    };
+    let (src, dst) = (pts(from), pts(now));
+    let (cs, ct) = (centre(&src), centre(&dst));
+    let mirrored: Vec<[f32; 2]> = src
+        .iter()
+        .map(|&(x, y)| {
+            let (dx, dy) = (x - cs.0, y - cs.1);
+            if horizontal { [ct.0 - dx, ct.1 + dy] } else { [ct.0 + dx, ct.1 - dy] }
+        })
+        .collect();
+    let n = mirrored.len();
+    let source = |j: usize| -> usize {
+        match grid {
+            Some((rows, cols)) if (rows as usize + 1) * (cols as usize + 1) == n => {
+                let stride = cols as usize + 1;
+                let (r, c) = (j / stride, j % stride);
+                if horizontal {
+                    r * stride + (cols as usize - c)
+                } else {
+                    (rows as usize - r) * stride + c
+                }
+            }
+            _ => {
+                let (x, y) = dst.get(j).copied().unwrap_or((0.0, 0.0));
+                (0..n)
+                    .min_by(|&a, &b| {
+                        let d = |i: usize| {
+                            mirrored
+                                .get(i)
+                                .map_or(f32::MAX, |q| (q[0] - x).powi(2) + (q[1] - y).powi(2))
+                        };
+                        d(a).total_cmp(&d(b))
+                    })
+                    .unwrap_or(j)
+            }
+        }
+    };
+    Some((0..n).flat_map(|j| mirrored.get(source(j)).copied().unwrap_or([0.0; 2])).collect())
+}
+
 /// The palette's Change: move a binding from one parameter to another the
 /// object is not bound on yet. Keys outside the new range are clamped
 /// proportionally into it. A blend shape moves the same way, onto another
@@ -872,6 +937,23 @@ mod tests {
             ..Default::default()
         });
         assert!(!change_parameter(&mut m, Target::ArtMesh(0), 2, 3));
+    }
+
+    #[test]
+    fn a_mirrored_paste_mirrors_the_shape_and_keeps_the_grid_order() {
+        // a 1x1 warp (2x2 points) on the left, its right edge pulled in:
+        // points (0,0) (1,0) / (0,1) (1,1)
+        let from = [0.0, 0.0, 2.0, 0.5, 0.0, 2.0, 2.0, 1.5];
+        // the right-hand warp it lands on, a plain square around x = 11
+        let now = [10.0, 0.0, 12.0, 0.0, 10.0, 2.0, 12.0, 2.0];
+        let out = mirrored_form(&from, &now, true, Some((1, 1))).unwrap();
+        // the pulled-in edge is now the left one, and column 0 is still
+        // the left column, so the art inside is not turned over
+        assert_eq!(out, vec![10.0, 0.5, 12.0, 0.0, 10.0, 1.5, 12.0, 2.0]);
+        // a mesh pairs by nearest point
+        let out = mirrored_form(&from, &now, true, None).unwrap();
+        assert_eq!(out, vec![10.0, 0.5, 12.0, 0.0, 10.0, 1.5, 12.0, 2.0]);
+        assert!(mirrored_form(&from, &now[..6], true, None).is_none());
     }
 
     #[test]
