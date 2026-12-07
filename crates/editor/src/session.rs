@@ -1056,7 +1056,8 @@ impl Session {
         self.layer_pages.resize(self.texture_pngs.len(), false);
         self.art_by_page = old.art_by_page;
         self.bezier_nets = old.bezier_nets;
-        self.deformer_shown = old.deformer_shown;
+        self.deformer_shown =
+            follow_deformers(&old.deformer_shown, &before, self.puppet.model(), true);
         self.departed = old.departed;
         self.parts_departed = old.parts_departed;
         self.undo = old.undo;
@@ -1071,6 +1072,9 @@ impl Session {
         }
         for (i, on) in self.mesh_shown.iter().enumerate() {
             self.puppet.set_mesh_visible(i, *on);
+        }
+        for (i, on) in self.deformer_shown.iter().enumerate() {
+            self.puppet.set_deformer_visible(i, *on);
         }
         self.dirty = true;
         self.record_step();
@@ -2054,6 +2058,8 @@ impl Session {
         let part_from = self.follow_part_ids(&model);
         self.deformer_names =
             follow_deformer_names(&self.deformer_names, self.puppet.model(), &model);
+        self.deformer_shown =
+            follow_deformers(&self.deformer_shown, self.puppet.model(), &model, true);
         self.bone_folders = follow_bone_folders(
             &self.bone_folders,
             &mut self.bones_departed,
@@ -2076,8 +2082,6 @@ impl Session {
         for (i, shown) in self.mesh_shown.iter().enumerate() {
             puppet.set_mesh_visible(i, *shown);
         }
-        // the rebuilt model may have gained deformers
-        self.deformer_shown.resize(puppet.model().deformers.len(), true);
         self.part_previews.clear();
         self.deformer_previews.clear();
         self.mesh_previews.clear();
@@ -2644,16 +2648,24 @@ fn curve_points_of(model: &Model) -> Vec<Vec<f32>> {
 /// when deformers were added or removed they follow by ID, and a new one
 /// starts without a name.
 fn follow_deformer_names(names: &[String], now: &Model, next: &Model) -> Vec<String> {
+    follow_deformers(names, now, next, String::new())
+}
+
+/// One value per deformer (a name, an eye) beside an edited model. Wrapping
+/// meshes in a new warp inserts it in the middle of the list, so the values
+/// follow the deformer ids; with the count unchanged (Rename) they stay by
+/// index. New deformers get `fill`.
+fn follow_deformers<T: Clone>(vals: &[T], now: &Model, next: &Model, fill: T) -> Vec<T> {
     if now.deformers.len() == next.deformers.len() {
-        let mut out = names.to_vec();
-        out.resize(next.deformers.len(), String::new());
+        let mut out = vals.to_vec();
+        out.resize(next.deformers.len(), fill);
         return out;
     }
-    let by_id: HashMap<&str, &String> =
-        now.deformers.iter().zip(names).map(|(d, n)| (d.id.as_str(), n)).collect();
+    let by_id: HashMap<&str, &T> =
+        now.deformers.iter().zip(vals).map(|(d, v)| (d.id.as_str(), v)).collect();
     next.deformers
         .iter()
-        .map(|d| by_id.get(d.id.as_str()).map_or_else(String::new, |n| (*n).clone()))
+        .map(|d| by_id.get(d.id.as_str()).map_or_else(|| fill.clone(), |v| (*v).clone()))
         .collect()
 }
 
@@ -3368,6 +3380,25 @@ mod deformer_name_tests {
         let added =
             follow_deformer_names(&names(&["a", "b", "c"]), &now, &with(&["N", "A", "B", "C"]));
         assert_eq!(added, names(&["", "a", "b", "c"]));
+    }
+
+    #[test]
+    fn a_hidden_deformer_stays_hidden_when_a_warp_is_inserted_before_it() {
+        let ctx = Context::default();
+        let mut s =
+            Session::create(&ctx, "t".into(), String::new(), with(&["A", "B", "C"])).unwrap();
+        s.deformer_shown[2] = false;
+        // a new warp around B's children lands at B's index, as
+        // create_deformer puts it
+        assert!(s.edit(|m| {
+            let mut n = m.deformers[1].clone();
+            n.id = "N".into();
+            m.deformers.insert(1, n);
+            true
+        }));
+        assert_eq!(s.deformer_shown, vec![true, true, true, false], "C is still the hidden one");
+        s.undo();
+        assert_eq!(s.deformer_shown, vec![true, true, false]);
     }
 }
 
