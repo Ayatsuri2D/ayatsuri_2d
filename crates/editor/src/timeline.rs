@@ -793,6 +793,14 @@ impl Timeline {
     }
 
     /// Take the last key or layer edit back. True when there was one.
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub fn undo(&mut self, s: &mut Session) -> bool {
         let Some(snap) = self.undo.pop() else { return false };
         let Some(was) = Self::swap(s, snap) else { return false };
