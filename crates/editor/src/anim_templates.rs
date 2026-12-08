@@ -149,6 +149,25 @@ pub fn check_name(name: &str) -> Result<String, &'static str> {
     Ok(name.to_string())
 }
 
+/// A subfolder as typed ("a/b", either slash, "" for none), each part
+/// checked as a name, or why it can't be one.
+pub fn check_folder(folder: &str) -> Result<String, &'static str> {
+    let parts: Vec<&str> =
+        folder.split(['/', '\\']).map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.len() >= MAX_DEPTH {
+        return Err("That folder is nested too deep.");
+    }
+    let mut out = Vec::with_capacity(parts.len());
+    for p in parts {
+        out.push(
+            check_name(p).map_err(
+                |_| "A folder name cannot hold : * ? \" < > | or start or end with a dot.",
+            )?,
+        );
+    }
+    Ok(out.join("/"))
+}
+
 /// The file a template of this name is saved as in `dir`.
 pub fn path_in(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!("{name}.json"))
@@ -169,6 +188,8 @@ pub fn save_in(dir: &Path, t: &AnimTemplate) -> Result<PathBuf, String> {
 struct SaveAsk {
     template: AnimTemplate,
     name: String,
+    /// The subfolder it goes in, "" for the top.
+    folder: String,
     /// A file of that name is there and Save was pressed once: the next
     /// press replaces it.
     overwrite: bool,
@@ -193,6 +214,7 @@ impl Palette {
         self.save = Some(SaveAsk {
             template,
             name: String::new(),
+            folder: String::new(),
             overwrite: false,
             error: None,
             focused: false,
@@ -344,6 +366,18 @@ impl Palette {
                 self.delete_ask = None;
             }
         }
+        // the folders the listing found, for the save dialog's picker
+        let folders: Vec<String> = {
+            let mut f: Vec<String> = self
+                .list
+                .iter()
+                .flatten()
+                .map(|e| e.group.clone())
+                .filter(|g| !g.is_empty())
+                .collect();
+            f.dedup();
+            f
+        };
         if let Some(ask) = &mut self.save {
             let mut open = true;
             let mut go = false;
@@ -376,6 +410,32 @@ impl Palette {
                         edit.request_focus();
                     }
                     go |= edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.horizontal(|ui| {
+                        let f = ui.add(
+                            egui::TextEdit::singleline(&mut ask.folder)
+                                .hint_text(tr("Folder (optional), e.g. eyes"))
+                                .desired_width(ui.available_width() - 30.0),
+                        );
+                        if f.changed() {
+                            ask.overwrite = false;
+                            ask.error = None;
+                        }
+                        go |= f.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        if !folders.is_empty() {
+                            ui.menu_button(egui_phosphor::regular::FOLDER, |ui| {
+                                for g in &folders {
+                                    if ui.button(g).clicked() {
+                                        ask.folder = g.clone();
+                                        ask.overwrite = false;
+                                        ask.error = None;
+                                        ui.close();
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text(tr("Pick a folder that has templates"));
+                        }
+                    });
                     if let Some(err) = &ask.error {
                         ui.colored_label(theme::pal().rotation_red, err);
                     } else if ask.overwrite {
@@ -392,12 +452,14 @@ impl Palette {
                     });
                 });
             if go {
-                match (check_name(&ask.name), dir()) {
+                let named = check_name(&ask.name).and_then(|n| Ok((n, check_folder(&ask.folder)?)));
+                match (named, dir()) {
                     (Err(e), _) => ask.error = Some(tr(e).into()),
                     (Ok(_), None) => {
                         ask.error = Some(tr("There is no config folder to save in.").into())
                     }
-                    (Ok(name), Some(d)) => {
+                    (Ok((name, folder)), Some(d)) => {
+                        let d = if folder.is_empty() { d } else { d.join(&folder) };
                         if path_in(&d, &name).exists() && !ask.overwrite {
                             ask.overwrite = true;
                         } else {
@@ -511,5 +573,14 @@ mod tests {
         assert!(check_name("a:b").is_err());
         assert!(check_name("..").is_err());
         assert!(check_name("きらきら").is_ok());
+    }
+
+    #[test]
+    fn folders_are_checked_part_by_part_and_stay_inside() {
+        assert_eq!(check_folder(""), Ok(String::new()));
+        assert_eq!(check_folder(" eyes / left\\ "), Ok("eyes/left".into()));
+        assert!(check_folder("eyes/..").is_err());
+        assert!(check_folder("a:b").is_err());
+        assert!(check_folder(&"a/".repeat(MAX_DEPTH)).is_err());
     }
 }

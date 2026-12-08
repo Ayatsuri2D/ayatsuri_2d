@@ -27,26 +27,8 @@ impl EditorUi {
                 self.show_settings = true;
                 self.settings_tab = crate::windows::settings::TAB_KEYBOARD;
             }
-            // in the Animation workspace the Timeline's key edits come
-            // back first; the model's own history is behind them
-            "undo" => {
-                if let Some(s) = &mut self.session {
-                    if self.workspace == Workspace::Animation && self.timeline.undo(s) {
-                        self.anim_applied = f32::NAN;
-                    } else {
-                        s.undo();
-                    }
-                }
-            }
-            "redo" | "redo-alt" => {
-                if let Some(s) = &mut self.session {
-                    if self.workspace == Workspace::Animation && self.timeline.redo(s) {
-                        self.anim_applied = f32::NAN;
-                    } else {
-                        s.redo();
-                    }
-                }
-            }
+            "undo" => self.undo_any(),
+            "redo" | "redo-alt" => self.redo_any(),
             "select-parent" => self.select_parent(),
             "mesh-edit" => {
                 if self.mesh_edit.is_some() {
@@ -396,6 +378,49 @@ impl EditorUi {
         };
         if let Some(p) = &mut self.rpc {
             p.show(&details, state);
+        }
+    }
+
+    /// Whether undo reaches the Timeline's key edits first: in the
+    /// Animation workspace, or wherever the Timeline or the Templates
+    /// palette is docked, since both edit scene keys.
+    fn timeline_undo_here(&self) -> bool {
+        self.workspace == Workspace::Animation
+            || self.layout.contains(PanelKind::Timeline)
+            || self.layout.contains(PanelKind::Templates)
+    }
+
+    pub(super) fn can_undo_any(&self) -> bool {
+        (self.timeline_undo_here() && self.timeline.can_undo())
+            || self.session.as_ref().is_some_and(|s| s.can_undo())
+    }
+
+    pub(super) fn can_redo_any(&self) -> bool {
+        (self.timeline_undo_here() && self.timeline.can_redo())
+            || self.session.as_ref().is_some_and(|s| s.can_redo())
+    }
+
+    /// The Timeline's key edits come back first, the model's own history
+    /// behind them.
+    pub(super) fn undo_any(&mut self) {
+        let here = self.timeline_undo_here();
+        if let Some(s) = &mut self.session {
+            if here && self.timeline.undo(s) {
+                self.anim_applied = f32::NAN;
+            } else {
+                s.undo();
+            }
+        }
+    }
+
+    pub(super) fn redo_any(&mut self) {
+        let here = self.timeline_undo_here();
+        if let Some(s) = &mut self.session {
+            if here && self.timeline.redo(s) {
+                self.anim_applied = f32::NAN;
+            } else {
+                s.redo();
+            }
         }
     }
 

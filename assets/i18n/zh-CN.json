@@ -1792,5 +1792,9 @@
   "A name cannot start or end with a dot.": "名称不能以点开头或结尾。",
   "Save keys as template…": "将关键帧保存为模板…",
   "Keep the selected keys under a name in the Templates palette, to insert at the playhead on any model with the same parameters": "以一个名称将所选关键帧保存到模板面板，可在任何具有相同参数的模型上插入到播放头",
-  "Templates": "模板"
+  "Templates": "模板",
+  "Folder (optional), e.g. eyes": "文件夹（可选，例如 eyes）",
+  "Pick a folder that has templates": "选择含有模板的文件夹",
+  "That folder is nested too deep.": "该文件夹嵌套过深。",
+  "A folder name cannot hold : * ? \" < > | or start or end with a dot.": "文件夹名称不能包含 : * ? \" < > |，也不能以点开头或结尾。"
 }

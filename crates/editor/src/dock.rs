@@ -243,6 +243,21 @@ pub enum DropZone {
     Bottom,
 }
 
+/// Put `p` in its own column `width` points wide to the right of the group
+/// holding `anchor`, or as a tab somewhere when `anchor` is not docked.
+pub fn dock_right_of(root: &mut DockNode, p: PanelKind, anchor: PanelKind, width: f32) {
+    if root.contains(p) {
+        return;
+    }
+    match root.group_of(anchor) {
+        Some(group) => {
+            let old = std::mem::replace(group, tabs(&[], 0));
+            *group = hsplit(SplitSize::FixedB(width), old, tabs(&[p], 0));
+        }
+        None => root.open_near(p, anchor),
+    }
+}
+
 /// Re-dock `p`: out of wherever it is, onto the group holding `anchor`.
 /// Centre joins the group as a tab; an edge splits the group in two.
 pub fn apply_move(root: &mut DockNode, p: PanelKind, anchor: PanelKind, zone: DropZone) {

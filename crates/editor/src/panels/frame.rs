@@ -677,28 +677,20 @@ impl EditorUi {
                     }
                 });
                 ui.menu_button(crate::i18n::tr("Edit"), |ui| {
-                    let (can_undo, can_redo) = self
-                        .session
-                        .as_ref()
-                        .map(|s| (s.can_undo(), s.can_redo()))
-                        .unwrap_or((false, false));
+                    let (can_undo, can_redo) = (self.can_undo_any(), self.can_redo_any());
                     if ui
                         .add_enabled(can_undo, egui::Button::new(crate::i18n::tr("Undo")).shortcut_text(self.sc("undo")))
                         .clicked()
                     {
                         ui.close();
-                        if let Some(s) = &mut self.session {
-                            s.undo();
-                        }
+                        self.undo_any();
                     }
                     if ui
                         .add_enabled(can_redo, egui::Button::new(crate::i18n::tr("Redo")).shortcut_text(self.sc("redo")))
                         .clicked()
                     {
                         ui.close();
-                        if let Some(s) = &mut self.session {
-                            s.redo();
-                        }
+                        self.redo_any();
                     }
                     ui.separator();
                     // in Mesh Edit these copy and paste the picked points,

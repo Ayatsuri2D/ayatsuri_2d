@@ -15,9 +15,10 @@
   blink made once plays on every model, ready for a GIF emote. Keys for
   ids the model lacks are left out, and each insert is one undo step.
   Templates are JSON files in the config folder's `anim-templates`, so
-  they can be shared by copying them; subfolders show as groups. The
-  palette has Refresh and Open folder, and right-click on a template
-  deletes it (#69).
+  they can be shared by copying them; subfolders show as groups, and the
+  save dialog takes a folder to save into. A saved Animation layout gets
+  the palette beside the Timeline once. The palette has Refresh and Open
+  folder, and right-click on a template deletes it (#69).
 - **Mirror Edit reaches the other side's object.** With Mirror Edit on,
   editing a key of a mesh or warp that sits on one side of the axis (a
   left eye) now moves its twin on the other side (the right eye) the
@@ -28,6 +29,10 @@
   itself, as before (#70).
 
 ### Fixed
+- **Undo in the Edit menu skipped Timeline key edits.** Ctrl+Z took them
+  back only in the Animation workspace, and the menu never did. Both now
+  undo key edits first wherever the Timeline or Templates palette is
+  open.
 - **B did nothing with the Deform Brush or Glue tool in hand** (#85).
   B + drag still sizes the brush; a tap of B now picks Brush selection.
 - **Inherited clipping could paint white over the face in the export**
