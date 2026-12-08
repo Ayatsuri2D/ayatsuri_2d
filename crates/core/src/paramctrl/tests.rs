@@ -190,4 +190,5 @@ fn flip_split_and_join() {
     assert!(join(&d, &a).is_none());
 }
 
+mod follow;
 mod units;

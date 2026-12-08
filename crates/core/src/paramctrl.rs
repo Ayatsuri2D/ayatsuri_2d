@@ -14,8 +14,10 @@ use ayatsuri_format::paramctrl::{CtrlPoint, ParamController};
 
 use crate::Puppet;
 
+mod follow;
 mod units;
 
+pub use follow::{Follow, Scratch, Shape, follow, plain_values, track, weight_at};
 pub use units::{Hint, HintKind, auto_order, groups, hints, sync_units, unit_of};
 
 pub type P2 = [f32; 2];
