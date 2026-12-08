@@ -1792,5 +1792,9 @@
   "A name cannot start or end with a dot.": "'n Naam kan nie met 'n punt begin of eindig nie.",
   "Save keys as template…": "Stoor sleutels as sjabloon…",
   "Keep the selected keys under a name in the Templates palette, to insert at the playhead on any model with the same parameters": "Hou die gekose sleutels onder 'n naam in die Sjablone-palet, om by die speelkop in te voeg op enige model met dieselfde parameters",
-  "Templates": "Sjablone"
+  "Templates": "Sjablone",
+  "Folder (optional), e.g. eyes": "Vouer (opsioneel), bv. oë",
+  "Pick a folder that has templates": "Kies 'n vouer wat sjablone het",
+  "That folder is nested too deep.": "Daardie vouer is te diep geneste.",
+  "A folder name cannot hold : * ? \" < > | or start or end with a dot.": "n Vouernaam kan nie : * ? \" < > | bevat of met 'n punt begin of eindig nie."
 }

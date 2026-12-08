@@ -1792,5 +1792,9 @@
   "A name cannot start or end with a dot.": "名前の先頭や末尾にドットは使えません。",
   "Save keys as template…": "キーをテンプレートとして保存…",
   "Keep the selected keys under a name in the Templates palette, to insert at the playhead on any model with the same parameters": "選択したキーに名前を付けてテンプレートパレットに保存します。同じパラメータを持つどのモデルでも再生ヘッドに挿入できます",
-  "Templates": "テンプレート"
+  "Templates": "テンプレート",
+  "Folder (optional), e.g. eyes": "フォルダ（任意、例: eyes）",
+  "Pick a folder that has templates": "テンプレートのあるフォルダを選ぶ",
+  "That folder is nested too deep.": "フォルダの階層が深すぎます。",
+  "A folder name cannot hold : * ? \" < > | or start or end with a dot.": "フォルダ名に : * ? \" < > | は使えず、ドットで始めたり終えたりできません。"
 }

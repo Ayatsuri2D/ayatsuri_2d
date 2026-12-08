@@ -253,6 +253,9 @@ pub struct Prefs {
     /// Width of the Parameter palette's name column in points; None is
     /// the default. Dragged on the boundary between names and sliders.
     pub param_name_w: Option<f32>,
+    /// A saved Animation layout from before the Templates palette got it
+    /// once beside the Timeline; closed after that, it stays closed.
+    pub templates_docked: bool,
 }
 
 /// The arrow tool's display settings, RGBA.
@@ -344,6 +347,19 @@ impl Prefs {
         }
     }
 
+    fn dock_templates_once(&mut self) {
+        if self.templates_docked {
+            return;
+        }
+        self.templates_docked = true;
+        if let Some(l) = &mut self.workspace_animation
+            && !l.contains(crate::dock::PanelKind::Templates)
+        {
+            use crate::dock::PanelKind;
+            crate::dock::dock_right_of(l, PanelKind::Templates, PanelKind::Timeline, 220.0);
+        }
+    }
+
     pub fn load() -> Self {
         let Some(p) = path() else {
             log::warn!("settings: no config folder, using the defaults");
@@ -360,8 +376,11 @@ impl Prefs {
                 return Self::default();
             }
         };
-        match serde_json::from_slice(&bytes) {
-            Ok(prefs) => prefs,
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(mut prefs) => {
+                prefs.dock_templates_once();
+                prefs
+            }
             Err(e) => {
                 // the file stays as it is until the next save replaces it
                 log::warn!("settings: {} is not valid ({e}); using the defaults", p.display());
@@ -455,4 +474,24 @@ fn log_changes(path: &std::path::Path, new: &[u8]) {
     let (logged, at) =
         if keys.is_empty() { (logged, at) } else { (keys, std::time::Instant::now()) };
     *last = Some((new, logged, at));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dock::PanelKind;
+
+    #[test]
+    fn an_old_animation_layout_gets_templates_once() {
+        let mut old = crate::dock::animation_workspace();
+        old.close(PanelKind::Templates);
+        let mut p = Prefs { workspace_animation: Some(old), ..Default::default() };
+        p.dock_templates_once();
+        let l = p.workspace_animation.as_mut().unwrap();
+        assert!(l.contains(PanelKind::Templates) && l.contains(PanelKind::Timeline));
+        // closed by the user afterwards, it stays closed
+        l.close(PanelKind::Templates);
+        p.dock_templates_once();
+        assert!(!p.workspace_animation.unwrap().contains(PanelKind::Templates));
+    }
 }

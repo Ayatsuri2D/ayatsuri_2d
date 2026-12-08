@@ -1792,5 +1792,9 @@
   "A name cannot start or end with a dot.": "Een naam mag niet met een punt beginnen of eindigen.",
   "Save keys as template…": "Keys opslaan als sjabloon…",
   "Keep the selected keys under a name in the Templates palette, to insert at the playhead on any model with the same parameters": "Bewaar de geselecteerde keys onder een naam in het palet Sjablonen, om in te voegen bij de afspeelkop op elk model met dezelfde parameters",
-  "Templates": "Sjablonen"
+  "Templates": "Sjablonen",
+  "Folder (optional), e.g. eyes": "Map (optioneel), bijv. ogen",
+  "Pick a folder that has templates": "Kies een map met sjablonen",
+  "That folder is nested too deep.": "Die map is te diep genest.",
+  "A folder name cannot hold : * ? \" < > | or start or end with a dot.": "Een mapnaam mag geen : * ? \" < > | bevatten en niet met een punt beginnen of eindigen."
 }
