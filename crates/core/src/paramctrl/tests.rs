@@ -1,4 +1,5 @@
 use super::*;
+use ayatsuri_format::Animation;
 use ayatsuri_format::model::{ArtMesh, BindingAxis, Canvas, Parameter};
 
 fn param(id: &str) -> Parameter {
@@ -135,6 +136,13 @@ fn mesh_parameters_are_the_ones_that_key_it() {
     assert_eq!(allowed_params(&m, &ctrl("c", "T", &[])), vec![2, 3]);
 }
 
+/// A scene of 1 s at 10 fps holding `ctrls`.
+fn scene(ctrls: Vec<ParamController>) -> Animation {
+    let mut a = Animation { name: "s".into(), fps: 10.0, duration: 1.0, ..Animation::default() };
+    a.controllers = ctrls;
+    a
+}
+
 #[test]
 fn a_point_whose_vertices_went_is_pinned_again_by_its_art() {
     let mut m = model();
@@ -181,3 +189,5 @@ fn flip_split_and_join() {
     assert_eq!(j.params, vec!["A".to_string(), "C".to_string()]);
     assert!(join(&d, &a).is_none());
 }
+
+mod units;

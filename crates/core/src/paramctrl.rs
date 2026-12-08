@@ -14,6 +14,10 @@ use ayatsuri_format::paramctrl::{CtrlPoint, ParamController};
 
 use crate::Puppet;
 
+mod units;
+
+pub use units::{Hint, HintKind, auto_order, groups, hints, sync_units, unit_of};
+
 pub type P2 = [f32; 2];
 
 /// A controller point resolved against a model: mesh index, three vertex
