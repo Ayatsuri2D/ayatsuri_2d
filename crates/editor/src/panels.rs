@@ -876,6 +876,9 @@ pub struct EditorUi {
     glue_strength: f32,
     glue_tolerance: f32,
     glue_stroke: std::collections::HashMap<usize, f32>,
+    /// B pressed with a brush in hand: Some(dragged). Released without a
+    /// drag it was a tap, which picks the Brush selection tool.
+    brush_tap: Option<bool>,
     glue_compat: Option<f32>,
     /// New points close a face onto the nearest edge when on.
     mesh_autoconnect: bool,
@@ -2047,6 +2050,7 @@ impl Default for EditorUi {
             glue_strength: 0.3,
             glue_tolerance: 4.0,
             glue_stroke: std::collections::HashMap::new(),
+            brush_tap: None,
             glue_compat: None,
             edge_first: None,
             pending_edges: std::collections::HashMap::new(),

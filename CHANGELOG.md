@@ -28,6 +28,8 @@
   itself, as before (#70).
 
 ### Fixed
+- **B did nothing with the Deform Brush or Glue tool in hand** (#85).
+  B + drag still sizes the brush; a tap of B now picks Brush selection.
 - **Inherited clipping could paint white over the face in the export**
   (#83, thanks KNN-07). The hidden mask helpers copied their source's
   blend-shape opacities, so a tracked parameter could fade a helper in.

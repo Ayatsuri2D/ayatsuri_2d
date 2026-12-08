@@ -76,11 +76,13 @@ impl EditorUi {
             "show-all" => self.set_unselected_visible(true),
             "tool-arrow" => self.tool = Tool::Arrow,
             "tool-lasso" => self.tool = Tool::Lasso,
-            // B also sizes a brush (B + drag): with a brush already in hand it
-            // must not switch tools
-            "tool-brush"
-                if matches!(self.tool, Tool::DeformBrush | Tool::Glue)
-                    || self.mesh_edit.is_some() => {}
+            // B also sizes a brush (B + drag): with a brush already in hand
+            // the switch waits for B to come up without a drag
+            "tool-brush" if self.mesh_edit.is_some() => {}
+            "tool-brush" if matches!(self.tool, Tool::DeformBrush | Tool::Glue) => {
+                // held B repeats the press; the first one counts
+                self.brush_tap.get_or_insert(false);
+            }
             "tool-brush" => self.tool = Tool::BrushSelect,
             "tool-path" => self.tool = Tool::DeformPath,
             "tool-deform-brush" | "tool-glue" | "tool-artpath" | "tool-auto-mesh" | "tool-warp"

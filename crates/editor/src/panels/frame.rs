@@ -303,6 +303,18 @@ impl EditorUi {
             }
         }
         self.update.poll();
+        if let Some(dragged) = self.brush_tap {
+            let (down, moved) =
+                ui.ctx().input(|i| (i.key_down(egui::Key::B), i.pointer.is_decidedly_dragging()));
+            if down {
+                self.brush_tap = Some(dragged || moved);
+            } else {
+                self.brush_tap = None;
+                if !dragged && matches!(self.tool, Tool::DeformBrush | Tool::Glue) {
+                    self.tool = Tool::BrushSelect;
+                }
+            }
+        }
         if self.update.checking() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }
