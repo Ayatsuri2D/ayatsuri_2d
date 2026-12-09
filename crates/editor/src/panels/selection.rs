@@ -564,7 +564,10 @@ impl EditorUi {
             );
         }
         let bone_group = self.prefs.bones_on().then_some(Tool::BONES);
-        for (gi, group) in Tool::GROUPS.iter().copied().chain(bone_group).enumerate() {
+        let anim_group = (self.workspace == Workspace::Animation).then_some(Tool::ANIMATION);
+        for (gi, group) in
+            Tool::GROUPS.iter().copied().chain(bone_group).chain(anim_group).enumerate()
+        {
             if gi > 0 {
                 let (sep, _) = ui.allocate_exact_size(vec2(7.0, 26.0), Sense::hover());
                 ui.painter().line_segment(

@@ -29,6 +29,7 @@ pub mod keyform;
 pub mod original;
 pub mod overlap;
 pub mod palette;
+pub mod paramctrl;
 pub mod physics;
 pub mod physics_bake;
 pub mod rotate3d;
@@ -144,6 +145,16 @@ pub struct Puppet {
     /// (glue moves their points after they are made), and any in-place edit
     /// of the model's keyforms invalidates everything.
     cache: Cache,
+    /// Tells this puppet's model apart from any other one loaded this run,
+    /// so scratch copies know when to rebuild.
+    id: u64,
+}
+
+/// The next puppet's id.
+fn next_puppet_id() -> u64 {
+    use core::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 fn shape_value(values: &[f32], shape: &BlendShape) -> f32 {
@@ -444,6 +455,7 @@ impl Puppet {
             shape_corners: Vec::with_capacity(max_corners),
             physics: physics::Physics::new(&model),
             model,
+            id: next_puppet_id(),
         };
         // every bone at rest: the deformers once at the defaults
         puppet.resolve_params();
@@ -662,6 +674,11 @@ impl Puppet {
 
     pub fn model(&self) -> &Model {
         &self.model
+    }
+
+    /// Unique to this puppet: a new model means a new puppet, a new id.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// One keyform's stored vertex positions of a mesh, editable in place

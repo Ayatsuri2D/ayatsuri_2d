@@ -81,6 +81,13 @@ impl EditorUi {
                     _ => Tool::TextureAtlas,
                 });
             }
+            "tool-param-controller" if self.workspace == Workspace::Animation => {
+                self.choose_tool(Tool::ParamController);
+            }
+            "pctrl-follow-target" => {
+                self.pc.follow = !self.pc.follow;
+                self.anim_applied = f32::NAN;
+            }
             "level-1" => self.edit_level = 1,
             "level-2" => self.edit_level = 2,
             "level-3" => self.edit_level = 3,

@@ -2,6 +2,32 @@
 
 ## Unreleased
 ### Added
+- **Parameter controllers.** In the Animation workspace the new Parameter
+  Controller tool puts handles on the model that move many parameters at
+  once: click for a single-point controller on the frontmost art mesh,
+  drag for a direction controller (start to end). Pick a controller's
+  parameters in the Inspector (the meshes they move light up), then drag
+  it with the selection tool: its parameters are solved so it follows the
+  cursor and are keyed at the playhead, one undo step per drag. Give it a
+  target (Tool Details > Edit target, or the Inspector) and with Follow
+  target on (Animation > Parameter Controller, or the button under the
+  view) it follows that controller every frame without keys: a point
+  goes to a point or onto a direction's line, a direction turns the short
+  way toward a point or lines up with another direction, with Extend
+  Direction Controller to use the whole line. Each controller has a
+  keyable Weight (0 to 100) on the Timeline under Parameter Controller.
+  Controllers sharing parameters are solved together in calculation
+  units, set in Calculation unit settings (order, Valid, hints when a
+  later unit overwrites or a target is solved after its follower,
+  Automatic ordering). Also: selection lock, display settings, flip and
+  convert between direction and single-point controllers, copy and paste
+  between scenes, Calculate collectively before playback, image and video
+  export with the following, Animation > Track > Animation baking of
+  parameter controllers (keys the following and removes the controllers,
+  optionally keeping the scene as `<scene>_COPY`), and export or import
+  of a track's controllers as `.paramctrl3.json`. Controllers put
+  themselves back after the model changes; ones whose mesh is gone show
+  grayed.
 - **Keys on several parameters at once** (#84). Ctrl or Shift click
   parameters in the Parameters palette, then the key buttons (••+, •••+,
   •+, •−, unbind), the Modeling menu and their shortcuts work on all of

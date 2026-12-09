@@ -204,7 +204,12 @@ pub fn to_motion3(anim: &Animation) -> Vec<u8> {
     use serde_json::{Map, Value, json};
     let (mut seg_total, mut point_total) = (0usize, 0usize);
     let mut curves = Vec::new();
-    for c in anim.curves.iter().filter(|c| !c.keys.is_empty()) {
+    // controller weights belong to the editor's scene, not to the motion
+    for c in anim
+        .curves
+        .iter()
+        .filter(|c| !c.keys.is_empty() && !ayatsuri_format::paramctrl::is_weight_curve(c))
+    {
         let (segs, n_segs, n_points) = segments_of(c, anim.restricted_beziers);
         seg_total += n_segs;
         point_total += n_points;
@@ -364,5 +369,21 @@ mod tests {
             let y = ayatsuri_core::anim::sample_curve(&back.curves[0], t, false).unwrap();
             assert!((x - y).abs() < 1e-4, "{t}: {x} vs {y}");
         }
+    }
+
+    #[test]
+    fn controller_weights_stay_out_of_the_motion() {
+        let mut a = Animation { fps: 30.0, duration: 1.0, ..Animation::default() };
+        let keys = vec![Key { time: 0.0, value: 50.0, interp: Interp::Linear }];
+        a.curves.push(Curve {
+            target: CurveTarget::Model,
+            id: ayatsuri_format::paramctrl::weight_curve_id("ParamController0"),
+            keys: keys.clone(),
+            ..Curve::default()
+        });
+        a.curves.push(Curve { id: "ParamA".into(), keys, ..Curve::default() });
+        let back = from_motion3(&to_motion3(&a), "a").unwrap();
+        assert_eq!(back.curves.len(), 1);
+        assert_eq!(back.curves[0].id, "ParamA");
     }
 }

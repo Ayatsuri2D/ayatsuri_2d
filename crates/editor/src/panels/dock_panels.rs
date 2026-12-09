@@ -152,6 +152,17 @@ impl EditorUi {
             }
             Some(crate::timeline::Request::ImportAudio) => self.pick_audio(),
             Some(crate::timeline::Request::EditDetails) => self.open_anim_details(),
+            Some(crate::timeline::Request::Controller(r)) => {
+                use crate::timeline::CtrlRequest;
+                let cmd = match r {
+                    CtrlRequest::Select(id) => param_ctrl::PcCmd::Select(vec![id]),
+                    CtrlRequest::Lock(id) => param_ctrl::PcCmd::Lock(vec![id]),
+                    CtrlRequest::Delete(id) => param_ctrl::PcCmd::Delete(vec![id]),
+                    CtrlRequest::Export => param_ctrl::PcCmd::Export,
+                    CtrlRequest::Import => param_ctrl::PcCmd::Import,
+                };
+                self.pc_run(cmd);
+            }
             None => {}
         }
         if let Some(t) = self.timeline.take_template() {

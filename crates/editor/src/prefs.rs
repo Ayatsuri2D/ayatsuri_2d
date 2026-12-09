@@ -256,6 +256,37 @@ pub struct Prefs {
     /// A saved Animation layout from before the Templates palette got it
     /// once beside the Timeline; closed after that, it stays closed.
     pub templates_docked: bool,
+    /// Parameter controllers' display settings.
+    pub pctrl: ParamCtrlView,
+}
+
+/// How parameter controllers show on the view (their Display Settings),
+/// and whether following is worked out before playback.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ParamCtrlView {
+    pub names: bool,
+    /// Arrows from each controller to its target.
+    pub arrows: bool,
+    /// Wash the meshes a hovered or picked controller's parameters move.
+    pub highlight: bool,
+    pub playback: bool,
+    pub hidden_track: bool,
+    /// Calculate collectively before playback.
+    pub precalc: bool,
+}
+
+impl Default for ParamCtrlView {
+    fn default() -> Self {
+        Self {
+            names: true,
+            arrows: true,
+            highlight: true,
+            playback: false,
+            hidden_track: false,
+            precalc: false,
+        }
+    }
 }
 
 /// The arrow tool's display settings, RGBA.

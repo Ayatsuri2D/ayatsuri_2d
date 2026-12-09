@@ -602,6 +602,8 @@ impl EditorUi {
                     }
                 }
             }
+            (PickFor::ExportControllers, Some(path)) => self.pc_export_to(&path),
+            (PickFor::ImportControllers, Some(path)) => self.pc_import_from(&path),
             (PickFor::ImportGuideImage, Some(path)) => {
                 if let Some(s) = &mut self.session {
                     match s.add_guide_image(&path) {

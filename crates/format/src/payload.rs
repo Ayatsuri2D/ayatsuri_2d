@@ -116,6 +116,12 @@ pub struct Animation {
     /// Animation from Physics). While the scene plays, live physics leaves
     /// them to their keys. Empty in older files.
     pub physics_baked: Vec<String>,
+    /// Parameter controllers set on the model in this scene. Empty in
+    /// older files.
+    pub controllers: Vec<crate::paramctrl::ParamController>,
+    /// The scene's calculation units in solving order. Empty in older
+    /// files; the editor fills it from the controllers.
+    pub controller_units: Vec<crate::paramctrl::CalcUnit>,
 }
 
 /// What a scene is for.

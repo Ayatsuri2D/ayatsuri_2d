@@ -10,25 +10,25 @@ use super::*;
 /// What every layer of the view shares for one frame: where the canvas page
 /// sits on screen, the pointer's interaction with the view, and the painter.
 #[derive(Clone, Copy)]
-struct Scene<'a> {
+pub(super) struct Scene<'a> {
     /// The view area, without the zoom strip.
-    view: Rect,
-    c: ayatsuri_format::model::Canvas,
+    pub(super) view: Rect,
+    pub(super) c: ayatsuri_format::model::Canvas,
     /// Where canvas pixel (0, 0) lands on screen, and screen pixels per canvas pixel.
-    origin: Pos2,
-    scale: f32,
+    pub(super) origin: Pos2,
+    pub(super) scale: f32,
     /// Mirror Edit's axis on screen, when it is on, and how close counts as on it.
     mirror_x: Option<f32>,
     mirror_tol: f32,
     /// Space (or the middle button) held: the pointer pans instead of editing.
-    space: bool,
-    resp: &'a egui::Response,
-    vp: &'a egui::Painter,
+    pub(super) space: bool,
+    pub(super) resp: &'a egui::Response,
+    pub(super) vp: &'a egui::Painter,
 }
 
 impl Scene<'_> {
     /// A model-space point on screen.
-    fn to_screen(self, x: f32, y: f32) -> Pos2 {
+    pub(super) fn to_screen(self, x: f32, y: f32) -> Pos2 {
         let px = self.c.origin_x + x * self.c.pixels_per_unit;
         let py = self.c.origin_y + y * self.c.pixels_per_unit;
         pos2(self.origin.x + px * self.scale, self.origin.y + py * self.scale)
@@ -644,8 +644,9 @@ impl EditorUi {
                 self.pick_pages.clear();
             }
         }
+        let ctrl_click = !eyedropping && self.pc_canvas(ui, &cx);
         let bone_click = self.bones_layer(ui, &cx, eyedropping);
-        self.arrow_picks(ui, &cx, eyedropping, bone_click);
+        self.arrow_picks(ui, &cx, eyedropping, bone_click || ctrl_click);
         let Some(s) = &mut self.session else { return };
 
         // picking clipping masks: say so on the canvas, Esc or another tool ends it
@@ -1153,6 +1154,7 @@ impl EditorUi {
                 self.view_zoom = 1.0;
                 self.view_pan = Vec2::ZERO;
             }
+            self.pc_view_buttons(ui);
         });
         // a window over the canvas (Settings, say) keeps its own cursor:
         // tool cursors are only for the canvas itself

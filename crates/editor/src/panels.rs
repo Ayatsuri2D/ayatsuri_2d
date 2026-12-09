@@ -28,6 +28,7 @@ mod inspector;
 mod keys;
 mod lifecycle;
 mod original;
+mod param_ctrl;
 mod param_menu;
 mod parameters_panel;
 mod parts_panel;
@@ -70,6 +71,8 @@ enum Tool {
     Bone,
     /// Bones: brush a mesh's weights for one bone.
     WeightPaint,
+    /// Animation: add, pick and target parameter controllers.
+    ParamController,
 }
 
 impl Tool {
@@ -90,6 +93,8 @@ impl Tool {
     ];
     /// Shown after the others while the Bones switch is on.
     const BONES: &'static [Tool] = &[Tool::Bone, Tool::WeightPaint];
+    /// Shown after the others in the Animation workspace.
+    const ANIMATION: &'static [Tool] = &[Tool::ParamController];
     fn icon(self) -> &'static str {
         match self {
             Tool::Arrow => egui_phosphor::regular::CURSOR,
@@ -107,6 +112,7 @@ impl Tool {
             Tool::TempDeform => egui_phosphor::regular::BOUNDING_BOX,
             Tool::Bone => egui_phosphor::regular::BONE,
             Tool::WeightPaint => egui_phosphor::regular::PAINT_BRUSH_BROAD,
+            Tool::ParamController => egui_phosphor::regular::CROSSHAIR_SIMPLE,
         }
     }
     fn label(self) -> &'static str {
@@ -126,6 +132,7 @@ impl Tool {
             Tool::TempDeform => "Temporary Deform Tool",
             Tool::Bone => "Bone",
             Tool::WeightPaint => "Weight Paint",
+            Tool::ParamController => "Parameter Controller",
         }
     }
 }
@@ -466,6 +473,7 @@ fn tool_key(t: Tool) -> Option<&'static str> {
         Tool::WarpCreate => "tool-warp",
         Tool::RotationCreate => "tool-rotation",
         Tool::TextureAtlas => "tool-atlas",
+        Tool::ParamController => "tool-param-controller",
         Tool::TempDeform | Tool::Bone | Tool::WeightPaint => return None,
     })
 }
@@ -746,6 +754,8 @@ pub struct EditorUi {
     /// A recovery file being opened: it loads as unsaved work.
     pub(crate) recovering: Option<PathBuf>,
     tool_opts: ToolOptions,
+    /// Parameter controllers: the tool, the pick, drags and dialogs.
+    pc: param_ctrl::PcState,
     lasso: Vec<Pos2>,
     /// The parameter rows' own selection, independent of object selection.
     sel_param: Option<usize>,
@@ -1632,6 +1642,9 @@ pub(crate) enum PickFor {
     ImportImage,
     /// A PNG or JPEG laid under the model as a guide image.
     ImportGuideImage,
+    /// The scene's parameter controllers to .paramctrl3.json, and back.
+    ExportControllers,
+    ImportControllers,
 }
 
 enum BgJob {
@@ -1986,6 +1999,7 @@ impl Default for EditorUi {
             recovery: Default::default(),
             recovering: None,
             tool_opts: ToolOptions::default(),
+            pc: param_ctrl::PcState::default(),
             lasso: Vec::new(),
             sel_param: None,
             param_edit: None,
@@ -2365,6 +2379,7 @@ pub(crate) const KEY_ACTIONS: &[(&str, &str, &str, egui::Modifiers, egui::Key)] 
         ("Tools", "tool-warp", "Warp Deformer", N, K::F35),
         ("Tools", "tool-rotation", "Rotation Deformer", N, K::F35),
         ("Tools", "tool-atlas", "Texture Atlas", N, K::F35),
+        ("Tools", "tool-param-controller", "Parameter controller tool", N, K::F35),
         ("Tools", "level-1", "Edit level 1", N, K::Num1),
         ("Tools", "level-2", "Edit level 2", N, K::Num2),
         ("Tools", "level-3", "Edit level 3", N, K::Num3),
@@ -2473,6 +2488,7 @@ pub(crate) const KEY_ACTIONS: &[(&str, &str, &str, egui::Modifiers, egui::Key)] 
         ("Animation", "anim-prev-key", "Previous keyframe", N, K::J),
         ("Animation", "anim-next-key", "Next keyframe", N, K::K),
         ("Animation", "anim-play", "Playback", N, K::Enter),
+        ("Animation", "pctrl-follow-target", "Follow target (parameter controllers)", N, K::F35),
         ("Animation", "anim-add-key", "Key the selected parameter", N, K::S),
         ("Animation", "anim-select-all", "Select every key", CA, K::A),
         (
