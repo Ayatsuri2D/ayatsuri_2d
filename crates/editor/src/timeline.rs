@@ -14,6 +14,8 @@ use egui::{
     Shape, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2,
 };
 
+use ayatsuri_format::paramctrl::{DEFAULT_WEIGHT, WEIGHT_PREFIX, weight_curve_id, weight_curve_of};
+
 use crate::anim_templates::{AnimTemplate, TemplateKey};
 use crate::i18n::tr;
 use crate::session::Session;
@@ -51,6 +53,22 @@ pub enum Request {
     ImportAudio,
     /// Animation > Edit Animation Details, for what is on show.
     EditDetails,
+    /// Something done to a parameter controller from its weight row.
+    Controller(CtrlRequest),
+}
+
+/// What a parameter controller's weight row asks of the editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CtrlRequest {
+    /// Select it, by id.
+    Select(String),
+    /// Lock or unlock it.
+    Lock(String),
+    Delete(String),
+    /// Export the scene's controllers to .paramctrl3.json.
+    Export,
+    /// Import controllers from .paramctrl3.json into the scene.
+    Import,
 }
 
 /// What the palette is showing: a scene's curves or a composition's layers.
@@ -104,6 +122,8 @@ enum RowKind {
     LayerCurve(usize),
     /// One channel of a stereo sound layer, opened under it.
     AudioChannel(usize, usize),
+    /// A parameter controller's Weight, by index in the scene.
+    Controller(usize),
 }
 
 #[derive(Clone)]
@@ -569,6 +589,8 @@ enum Edit {
     Seek(f32),
     Value(usize, f32),
     PartValue(usize, f32),
+    /// Key a controller's weight (0 to 100) at the playhead.
+    WeightValue(usize, f32),
     Duration(f32),
     WorkArea(Option<(f32, f32)>),
     /// Add a key at the playhead on this curve, or remove the one there.
@@ -647,6 +669,7 @@ fn describe(e: &Edit) -> Option<String> {
         Edit::Seek(_)
         | Edit::Value(..)
         | Edit::PartValue(..)
+        | Edit::WeightValue(..)
         | Edit::Duration(_)
         | Edit::WorkArea(_)
         | Edit::SaveTemplate
@@ -1031,6 +1054,36 @@ impl Timeline {
                         label: s.part_names.get(i).cloned().unwrap_or_else(|| p.id.clone()),
                         curve: Some((CurveTarget::PartOpacity, p.id.clone())),
                         color: None,
+                        children: Vec::new(),
+                    });
+                }
+            }
+        }
+        // the Parameter Controller group: each controller's keyable Weight
+        if !anim.controllers.is_empty() {
+            let name = tr("Parameter Controller");
+            let open = self.folded.get(name).map(|f| !f).unwrap_or(true);
+            rows.push(Row {
+                kind: RowKind::Folder(name.to_string()),
+                depth: 1,
+                label: name.to_string(),
+                curve: None,
+                color: None,
+                children: anim
+                    .controllers
+                    .iter()
+                    .map(|c| (CurveTarget::Model, weight_curve_id(&c.id)))
+                    .collect(),
+            });
+            if open {
+                for (ci, c) in anim.controllers.iter().enumerate() {
+                    let [r, g, b] = c.color;
+                    rows.push(Row {
+                        kind: RowKind::Controller(ci),
+                        depth: 2,
+                        label: format!("{} · {}", c.name, tr("Weight")),
+                        curve: Some((CurveTarget::Model, weight_curve_id(&c.id))),
+                        color: Some(Color32::from_rgb(r, g, b)),
                         children: Vec::new(),
                     });
                 }
@@ -2669,7 +2722,7 @@ impl Timeline {
                     }
                     ui.set_clip_rect(rect.intersect(outer_clip));
                 }
-                RowKind::Param(_) | RowKind::Part(_) => {
+                RowKind::Param(_) | RowKind::Part(_) | RowKind::Controller(_) => {
                     let mut x = indent;
                     if let Some((_, col)) =
                         shown.iter().find(|(c, _)| Some(c) == row.curve.as_ref())
@@ -2705,6 +2758,12 @@ impl Timeline {
                         && let RowKind::Param(pi) = row.kind
                     {
                         *tp.sel_param = Some(pi);
+                    }
+                    if r_name.clicked()
+                        && let RowKind::Controller(ci) = row.kind
+                        && let Some(c) = anim.controllers.get(ci)
+                    {
+                        request = Some(Request::Controller(CtrlRequest::Select(c.id.clone())));
                     }
                     // value: the parameter's live value, a part's sampled opacity
                     let vr =
@@ -2752,6 +2811,29 @@ impl Timeline {
                                 edits.push(Edit::PartValue(part, v / 100.0));
                             }
                         }
+                        RowKind::Controller(ci) => {
+                            let cur = row
+                                .curve
+                                .as_ref()
+                                .and_then(|(t, id)| {
+                                    anim.curves.iter().find(|c| c.target == *t && &c.id == id)
+                                })
+                                .and_then(|c| ayatsuri_core::anim::sample(&anim, c, *tp.time))
+                                .unwrap_or(DEFAULT_WEIGHT);
+                            if let Some(v) = hot_number(
+                                ui,
+                                &mut self.editing,
+                                vr,
+                                ui.id().with(("tl-weight", ci)),
+                                cur,
+                                0.5,
+                                (0.0, 100.0),
+                                0,
+                                "",
+                            ) {
+                                edits.push(Edit::WeightValue(ci, v));
+                            }
+                        }
                         _ => {}
                     }
                     // keys in the lane
@@ -2796,6 +2878,38 @@ impl Timeline {
                                         .unwrap_or(1.0);
                                     edits.push(Edit::PartValue(part, cur));
                                     ui.close();
+                                }
+                                RowKind::Controller(ci) => {
+                                    if ui.button(tr("Key the weight at the playhead")).clicked() {
+                                        let cur = curve
+                                            .and_then(|c| {
+                                                ayatsuri_core::anim::sample(&anim, c, *tp.time)
+                                            })
+                                            .unwrap_or(DEFAULT_WEIGHT);
+                                        edits.push(Edit::WeightValue(ci, cur));
+                                        ui.close();
+                                    }
+                                    if let Some(c) = anim.controllers.get(ci) {
+                                        let id = c.id.clone();
+                                        let ask = |r: CtrlRequest| Some(Request::Controller(r));
+                                        if ui.button(tr("Lock/unlock selection")).clicked() {
+                                            request = ask(CtrlRequest::Lock(id.clone()));
+                                            ui.close();
+                                        }
+                                        if ui.button(tr("Delete controller")).clicked() {
+                                            request = ask(CtrlRequest::Delete(id));
+                                            ui.close();
+                                        }
+                                        if ui.button(tr("Export controllers…")).clicked() {
+                                            request = ask(CtrlRequest::Export);
+                                            ui.close();
+                                        }
+                                        if ui.button(tr("Import controllers…")).clicked() {
+                                            request = ask(CtrlRequest::Import);
+                                            ui.close();
+                                        }
+                                    }
+                                    ui.separator();
                                 }
                                 _ => {}
                             }
@@ -3822,7 +3936,8 @@ impl Timeline {
                 self.apply(s, usize::MAX, e, tp, fps);
                 return;
             }
-            Edit::Move(_)
+            Edit::WeightValue(..)
+            | Edit::Move(_)
             | Edit::SetInterp(_)
             | Edit::Delete
             | Edit::Copy
@@ -4302,6 +4417,19 @@ impl Timeline {
                 s.modified = true;
                 *tp.applied = f32::NAN;
             }
+            Edit::WeightValue(ci, v) => {
+                let Some(a) = s.animations.get_mut(ai) else { return };
+                let Some(id) = a.controllers.get(ci).map(|c| weight_curve_id(&c.id)) else {
+                    return;
+                };
+                self.remember(ai, a, Some("weight"));
+                if let Some(c) = ayatsuri_core::anim::curve_mut(a, CurveTarget::Model, &id) {
+                    let v = v.clamp(0.0, 100.0);
+                    ayatsuri_core::anim::set_key(c, *tp.time, v, fps, Interp::Auto);
+                }
+                s.modified = true;
+                *tp.applied = f32::NAN;
+            }
             Edit::WorkArea(w) => {
                 if let Some(a) = s.animations.get_mut(ai) {
                     self.remember(ai, a, Some("work-area"));
@@ -4338,6 +4466,18 @@ impl Timeline {
                                 .and_then(|c| ayatsuri_core::anim::sample(a, c, *tp.time))
                         })
                         .unwrap_or(1.0),
+                    // a controller's weight; the player's own Model curves
+                    // have nothing here to key
+                    CurveTarget::Model if id.starts_with(WEIGHT_PREFIX) => s
+                        .animations
+                        .get(ai)
+                        .and_then(|a| {
+                            a.curves
+                                .iter()
+                                .find(|c| c.target == target && c.id == id)
+                                .and_then(|c| ayatsuri_core::anim::sample(a, c, *tp.time))
+                        })
+                        .unwrap_or(DEFAULT_WEIGHT),
                     CurveTarget::Model => return,
                 };
                 let Some(a) = s.animations.get_mut(ai) else { return };
@@ -4521,6 +4661,7 @@ impl Timeline {
                             .map(|(_, lo, hi)| (*lo, *hi))
                             .unwrap_or((f32::MIN, f32::MAX)),
                         CurveTarget::PartOpacity => (0.0, 1.0),
+                        CurveTarget::Model if weight_curve_of(c).is_some() => (0.0, 100.0),
                         CurveTarget::Model => (f32::MIN, f32::MAX),
                     };
                     for k in &mut c.keys {

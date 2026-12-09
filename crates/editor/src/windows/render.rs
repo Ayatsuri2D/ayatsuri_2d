@@ -118,6 +118,9 @@ struct Spec {
     /// share of the second.
     sps: f32,
     physics: bool,
+    /// Parameter controllers follow their targets in every frame (the
+    /// view's Follow target was on).
+    follow: bool,
     /// Frames drawn by the GPU, or on the CPU; and, on the CPU, at twice
     /// the size and averaged down.
     gpu: bool,
@@ -237,6 +240,8 @@ pub struct RenderWin {
     fullscreen: bool,
     /// The window is open; jobs go on either way.
     shown: bool,
+    /// Follow target is on in the view: frames show the following.
+    follow: bool,
     /// Frames drawn by the GPU; else on the CPU, smoothed or not.
     gpu: bool,
     aa: bool,
@@ -396,6 +401,7 @@ impl RenderWin {
             player_size: (540.0, 400.0),
             fullscreen: false,
             shown: true,
+            follow: false,
             gpu: p.gpu.unwrap_or(true),
             aa: p.aa.unwrap_or(true),
             loop_on: true,
@@ -412,8 +418,8 @@ impl RenderWin {
     /// Show the newest frame the worker sent, then ask it for the one the
     /// clock is on now. A worker is started for the source when missing.
     fn refresh_preview(&mut self, ctx: &egui::Context, s: &crate::session::Session) {
-        if self.worker.as_ref().is_none_or(|w| w.source != self.source) {
-            self.worker = Worker::start(ctx.clone(), s, self.source);
+        if self.worker.as_ref().is_none_or(|w| w.source != self.source || w.follow != self.follow) {
+            self.worker = Worker::start(ctx.clone(), s, self.source, self.follow);
             self.stamps.clear();
             self.asked = None;
             self.changes.clear();
@@ -531,6 +537,7 @@ struct Frame {
 
 struct Worker {
     source: Source,
+    follow: bool,
     tx: Sender<Key>,
     rx: Receiver<Frame>,
 }
@@ -541,7 +548,12 @@ const PLAYING_PX: f32 = 800.0 * 800.0;
 impl Worker {
     /// Start a preview thread for the source. For a timelapse the step
     /// timestamps come back with it, for the working-time readout.
-    fn start(ctx: egui::Context, s: &crate::session::Session, source: Source) -> Option<Self> {
+    fn start(
+        ctx: egui::Context,
+        s: &crate::session::Session,
+        source: Source,
+        follow: bool,
+    ) -> Option<Self> {
         let (tx, req) = channel::<Key>();
         let (out, rx) = channel::<Frame>();
         let mut art = s.preview_tex.clone();
@@ -604,6 +616,13 @@ impl Worker {
                                 ms as f32 / 1000.0,
                                 expression.and_then(|i| exprs.get(i)),
                             );
+                            if follow {
+                                ayatsuri_core::paramctrl::track(
+                                    &mut puppet,
+                                    anim,
+                                    ms as f32 / 1000.0,
+                                );
+                            }
                         }
                         puppet.update();
                         let (w, h, px) = crate::thumb::render_aa(
@@ -710,7 +729,7 @@ impl Worker {
                 }
             }
         });
-        spawned.ok().map(|_| Worker { source, tx, rx })
+        spawned.ok().map(|_| Worker { source, follow, tx, rx })
     }
 }
 
@@ -1455,6 +1474,9 @@ fn frames(spec: &Spec, draw: &mut Drawer, out: &mut Out<'_>) -> Result<(), Strin
             for i in 0..frames {
                 let t = start + i as f32 / fps;
                 pose(&mut puppet, anim, t, spec.expression.as_ref());
+                if spec.follow {
+                    ayatsuri_core::paramctrl::track(&mut puppet, anim, t);
+                }
                 if let Some(ph) = &mut physics {
                     let mut values: Vec<f32> = (0..meta.len()).map(|k| puppet.value(k)).collect();
                     ph.step(1.0 / fps, &mut values, |k| {
@@ -1577,7 +1599,9 @@ impl EditorUi {
     }
 
     pub(crate) fn render_window(&mut self, ui: &mut Ui) {
+        let follow = self.pc_follow();
         let Some(win) = &mut self.render_win else { return };
+        win.follow = follow;
         // progress from the running job, and the next one once it is done
         if let Some(rx) = &win.rx {
             let mut finished = false;
@@ -1997,6 +2021,7 @@ impl EditorUi {
                 hold: win.hold,
                 sps: win.sps,
                 physics: self.physics_on,
+                follow: win.follow,
                 gpu: win.gpu,
                 aa: win.aa,
                 changes: win.show_changes,
@@ -3090,6 +3115,7 @@ mod tests {
             hold: 1.0,
             sps: 6.0,
             physics: false,
+            follow: false,
             gpu: std::env::var("AYATSURI_EXPORT_CPU").is_err(),
             aa: true,
             changes: true,

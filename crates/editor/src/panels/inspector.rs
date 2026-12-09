@@ -11,6 +11,10 @@ impl EditorUi {
     }
 
     pub(super) fn inspector_contents(&mut self, ui: &mut Ui) {
+        // a picked parameter controller shows first in the Animation workspace
+        if self.pc_inspector(ui) {
+            return;
+        }
         let Some(s) = &mut self.session else {
             ui.weak(crate::i18n::tr("Nothing selected."));
             return;

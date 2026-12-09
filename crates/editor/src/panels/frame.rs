@@ -123,6 +123,7 @@ impl EditorUi {
             self.repack_if_outgrown(&ui.ctx().clone());
         }
         self.def_division_window(&ui.ctx().clone());
+        self.pc_windows(&ui.ctx().clone());
         self.whats_new_window(&ui.ctx().clone());
         self.temp_deform_error_window(&ui.ctx().clone());
         self.notice_area(&ui.ctx().clone());
@@ -324,6 +325,19 @@ impl EditorUi {
         if ui.ctx().input(|i| i.pointer.primary_pressed()) {
             self.param_focus = false;
         }
+        // Delete takes the picked parameter controllers first
+        if self.workspace == Workspace::Animation
+            && !self.pc.selected.is_empty()
+            && !timeline_has_keys
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.ctx().input_mut(|i| {
+                i.consume_key(egui::Modifiers::NONE, egui::Key::Delete)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Backspace)
+            })
+        {
+            let ids = self.pc.selected.clone();
+            self.pc_run(param_ctrl::PcCmd::Delete(ids));
+        }
         if let Some(gi) = self.selected_glue
             && self.mesh_edit.is_none()
             && !timeline_has_keys
@@ -362,6 +376,39 @@ impl EditorUi {
         {
             let parts = if self.part_pick.contains(&p) { self.part_pick.clone() } else { vec![p] };
             self.delete_parts(parts, false);
+        }
+        // in the Animation workspace Ctrl+C and Ctrl+V carry the picked
+        // parameter controllers between scenes; art meshes come after
+        if self.workspace == Workspace::Animation
+            && self.mesh_edit.is_none()
+            && !timeline_has_keys
+            && !ui.ctx().egui_wants_keyboard_input()
+        {
+            let (copy, paste) = ui.ctx().input(|i| {
+                let plain = i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt;
+                let copy = plain
+                    && (i.key_pressed(egui::Key::C)
+                        || i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+                // copied art meshes on the clipboard win; any other paste
+                // (or Ctrl+V on an empty clipboard) is the controllers'
+                let pasted = i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(t) => {
+                        Some(crate::mesh_clip::ClipFile::from_text(t).is_none())
+                    }
+                    _ => None,
+                });
+                let paste = pasted.unwrap_or(plain && i.key_pressed(egui::Key::V));
+                (copy, paste)
+            });
+            if copy && !self.pc.selected.is_empty() {
+                self.pc_run(param_ctrl::PcCmd::Copy);
+                ui.ctx().input_mut(|i| {
+                    i.events.retain(|e| !matches!(e, egui::Event::Copy));
+                    i.consume_key(egui::Modifiers::COMMAND, egui::Key::C);
+                });
+            } else if paste && self.pc.has_clip() {
+                self.pc_run(param_ctrl::PcCmd::Paste);
+            }
         }
         // Cut, Copy and Paste for whole art meshes; Mesh Edit has its own,
         // for points. Ctrl+Shift+C stays Copy Form.
@@ -693,6 +740,24 @@ impl EditorUi {
                         self.redo_any();
                     }
                     ui.separator();
+                    if self.workspace == Workspace::Animation && !self.pc.selected.is_empty() {
+                        if ui
+                            .add(
+                                egui::Button::new(crate::i18n::tr("Delete parameter controller"))
+                                    .shortcut_text("Delete"),
+                            )
+                            .clicked()
+                        {
+                            let ids = self.pc.selected.clone();
+                            self.pc_run(param_ctrl::PcCmd::Delete(ids));
+                            ui.close();
+                        }
+                        if ui.button(crate::i18n::tr("Copy controllers")).clicked() {
+                            self.pc_run(param_ctrl::PcCmd::Copy);
+                            ui.close();
+                        }
+                        ui.separator();
+                    }
                     // in Mesh Edit these copy and paste the picked points,
                     // elsewhere the selected art meshes
                     let editing = self.mesh_edit.is_some();
@@ -1523,6 +1588,9 @@ impl EditorUi {
                         self.anim_playing = !self.anim_playing;
                     }
                     ui.checkbox(&mut self.anim_autokey, crate::i18n::tr("Auto key"));
+                    ui.separator();
+                    ui.menu_button(crate::i18n::tr("Parameter Controller"), |ui| self.pc_menu(ui));
+                    ui.menu_button(crate::i18n::tr("Track"), |ui| self.pc_track_menu(ui));
                 });
                 ui.menu_button(crate::i18n::tr("Window"), |ui| {
                     // one checkbox per palette; the menu stays open so several
@@ -1927,7 +1995,8 @@ impl EditorUi {
                     };
                     let mut keyed = Vec::new();
                     for (pi, p) in s.puppet.model().parameters.iter().enumerate() {
-                        if physics_out.contains(&p.id) {
+                        // nor the ones following a target writes
+                        if physics_out.contains(&p.id) || self.pc.follows(pi) {
                             continue;
                         }
                         let reference = ayatsuri_core::anim::param_curve(anim, &p.id)
@@ -2046,6 +2115,9 @@ impl EditorUi {
                 s.dirty = true;
             }
         }
+
+        // controllers following their targets lie over the sampled pose
+        self.pc_follow_frame();
 
         // a physics playlist plays while Physics Settings is up: the scenes
         // drive the parameters over the rest pose, the rig runs on top

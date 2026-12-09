@@ -126,7 +126,11 @@ pub fn animation_workspace() -> DockNode {
         FixedB(260.0),
         hsplit(
             FixedA(250.0),
-            vsplit(Ratio(0.5), tabs(&[Parts], 0), tabs(&[Deformers, Bones, Log], 0)),
+            vsplit(
+                Ratio(0.5),
+                tabs(&[Parts], 0),
+                tabs(&[Deformers, Bones, ToolDetails, Inspector, Log], 0),
+            ),
             tabs(&[Viewport], 0),
         ),
         hsplit(FixedB(220.0), tabs(&[Timeline, Expressions, Mixer], 0), tabs(&[Templates], 0)),

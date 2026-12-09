@@ -151,6 +151,7 @@ impl EditorUi {
                 Tool::BrushSelect | Tool::DeformBrush => self.td_brush(ui),
                 Tool::ArtPath => self.td_artpath(ui),
                 Tool::TempDeform => self.td_temp_deform(ui),
+                Tool::ParamController => self.td_param_ctrl(ui),
                 Tool::Bone => self.td_bones(ui),
                 Tool::WeightPaint => self.td_weights(ui),
                 Tool::TextureAtlas => {
