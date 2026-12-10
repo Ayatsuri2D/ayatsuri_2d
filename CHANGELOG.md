@@ -25,7 +25,8 @@
   export with the following, Animation > Track > Animation baking of
   parameter controllers (keys the following and removes the controllers,
   optionally keeping the scene as `<scene>_COPY`), and export or import
-  of a track's controllers as `.paramctrl3.json`. Controllers put
+  of a track's controllers as `.paramctrl3.json`, in the same layout the
+  Cubism Editor writes, so files open in either app. Controllers put
   themselves back after the model changes; ones whose mesh is gone show
   grayed.
 - **Keys on several parameters at once** (#84). Ctrl or Shift click

@@ -487,7 +487,8 @@ impl EditorUi {
     pub(super) fn pc_export_to(&mut self, path: &std::path::Path) {
         let Some(s) = &self.session else { return };
         let Some(a) = scene_of(s).and_then(|ai| s.animations.get(ai)) else { return };
-        let bytes = ayatsuri_import::to_paramctrl3(&a.controllers, &a.controller_units);
+        let bytes =
+            ayatsuri_import::to_paramctrl3(&a.controllers, &a.controller_units, s.puppet.model());
         match std::fs::write(path, bytes) {
             Ok(()) => {
                 log::info!("{} controller(s) exported to {}", a.controllers.len(), path.display())
@@ -498,9 +499,10 @@ impl EditorUi {
 
     /// Read a picked .paramctrl3.json; a scene with controllers asks how.
     pub(super) fn pc_import_from(&mut self, path: &std::path::Path) {
-        let read = std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| ayatsuri_import::from_paramctrl3(&b).map_err(|e| e.to_string()));
+        let Some(s) = &self.session else { return };
+        let read = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| {
+            ayatsuri_import::from_paramctrl3(&b, s.puppet.model()).map_err(|e| e.to_string())
+        });
         let (ctrls, units) = match read {
             Ok(x) => x,
             Err(e) => {
