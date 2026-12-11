@@ -258,6 +258,11 @@ pub struct Prefs {
     pub templates_docked: bool,
     /// Parameter controllers' display settings.
     pub pctrl: ParamCtrlView,
+    /// Only what Cubism Editor has: hides Ayatsuri's own extras (bones,
+    /// clip groups, timelapse, templates, Sphere Warp, Work Time, the
+    /// Audio Mixer, smooth movement, Krita and Clip Studio import, the tool
+    /// API). Set by hand in preferences.json; Settings has no switch for it.
+    pub joey2d_mode: bool,
 }
 
 /// How parameter controllers show on the view (their Display Settings),
@@ -335,19 +340,34 @@ impl Prefs {
     /// How long a smoothed drag takes to catch most of the way up, in
     /// seconds; 0 when smooth movement is off. 100 is a fifth of a second.
     pub fn smooth_drag_seconds(&self) -> f32 {
-        if self.smooth_drag { self.smooth_drag_amount() as f32 / 500.0 } else { 0.0 }
+        if self.smooth_drag && self.extras_on() {
+            self.smooth_drag_amount() as f32 / 500.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Ayatsuri's own features beyond Cubism Editor's; off with
+    /// `joey2d_mode`.
+    pub fn extras_on(&self) -> bool {
+        !self.joey2d_mode
     }
 
     pub fn clip_groups_on(&self) -> bool {
-        self.experimental && self.experimental_clip_groups
+        self.extras_on() && self.experimental && self.experimental_clip_groups
     }
 
     pub fn inherit_clip_on(&self) -> bool {
-        self.experimental && self.experimental_inherit_clip
+        self.extras_on() && self.experimental && self.experimental_inherit_clip
     }
 
     pub fn bones_on(&self) -> bool {
-        self.experimental && self.experimental_bones
+        self.extras_on() && self.experimental && self.experimental_bones
+    }
+
+    /// The artwork files Import Artwork and Open take.
+    pub fn art_exts(&self) -> &'static [&'static str] {
+        if self.extras_on() { &["psd", "kra", "clip"] } else { &["psd"] }
     }
 
     /// The saved colour of the canvas page, if one was picked.
@@ -511,6 +531,20 @@ fn log_changes(path: &std::path::Path, new: &[u8]) {
 mod tests {
     use super::*;
     use crate::dock::PanelKind;
+
+    #[test]
+    fn joey2d_mode_turns_the_extras_off_from_the_file() {
+        let p: Prefs = serde_json::from_str(
+            r#"{"joey2d_mode": true, "experimental": true, "experimental_bones": true,
+                "experimental_clip_groups": true, "smooth_drag": true}"#,
+        )
+        .unwrap();
+        assert!(!p.extras_on() && !p.bones_on() && !p.clip_groups_on());
+        assert_eq!(p.smooth_drag_seconds(), 0.0);
+        assert_eq!(p.art_exts(), ["psd"]);
+        let d = Prefs::default();
+        assert!(d.extras_on() && d.art_exts().len() == 3);
+    }
 
     #[test]
     fn an_old_animation_layout_gets_templates_once() {

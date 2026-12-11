@@ -338,6 +338,8 @@ pub struct Timeline {
     clip: Vec<ClipKey>,
     /// Keys asked to be saved as a template, until the editor takes them.
     to_template: Option<AnimTemplate>,
+    /// Offer Save keys as template; off with the Templates palette hidden.
+    pub templates: bool,
 }
 
 /// A drag of the selected keys in the graph: frames and value moved so far.
@@ -406,6 +408,7 @@ impl Default for Timeline {
             grab: None,
             clip: Vec::new(),
             to_template: None,
+            templates: true,
         }
     }
 }
@@ -4249,14 +4252,20 @@ impl Timeline {
                 edits.push(Edit::Paste(1.0));
                 ui.close();
             }
-            ui.separator();
-            if ui
-                .add_enabled(!selected.is_empty(), egui::Button::new(tr("Save keys as template…")))
-                .on_hover_text(tr(
-                    "Keep the selected keys under a name in the Templates palette, to insert \
+            if self.templates {
+                ui.separator();
+            }
+            if self.templates
+                && ui
+                    .add_enabled(
+                        !selected.is_empty(),
+                        egui::Button::new(tr("Save keys as template…")),
+                    )
+                    .on_hover_text(tr(
+                        "Keep the selected keys under a name in the Templates palette, to insert \
                      at the playhead on any model with the same parameters",
-                ))
-                .clicked()
+                    ))
+                    .clicked()
             {
                 edits.push(Edit::SaveTemplate);
                 ui.close();

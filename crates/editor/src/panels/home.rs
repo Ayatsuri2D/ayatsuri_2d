@@ -7,7 +7,9 @@ use super::*;
 
 impl EditorUi {
     pub(super) fn home(&mut self, ui: &mut Ui) {
-        self.doro.home_input(ui.ctx());
+        if self.prefs.extras_on() {
+            self.doro.home_input(ui.ctx());
+        }
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 0.0, theme::pal().chrome);
         // a Photoshop-style home: brand band, actions, recents with previews

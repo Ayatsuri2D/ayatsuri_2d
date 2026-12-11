@@ -26,6 +26,15 @@ impl EditorUi {
         // on the outer frame
         self.warp_bezier = self.edit_level >= 2;
         self.update_presence();
+        if !self.prefs.extras_on() {
+            // a layout saved with extras on may still hold their palettes
+            for p in [PanelKind::Templates, PanelKind::Mixer, PanelKind::Bones] {
+                if self.layout.contains(p) {
+                    self.layout.close(p);
+                }
+            }
+            self.timeline.templates = false;
+        }
         self.poll_background(&ui.ctx().clone());
         self.loading_overlay(ui);
         self.export_overlay(ui);
@@ -578,7 +587,8 @@ impl EditorUi {
                         ui.close();
                         self.open_render(&ui.ctx().clone(), crate::windows::render::Source::Animation);
                     }
-                    if ui
+                    if self.prefs.extras_on()
+                        && ui
                         .add_enabled(
                             self.session.is_some(),
                             egui::Button::new(crate::i18n::tr("Export Timelapse…")).shortcut_text(self.sc("export-timelapse")),
@@ -939,7 +949,8 @@ impl EditorUi {
                             self.prefs.guide_snap_off = !snap;
                             self.prefs.save();
                         }
-                        if ui
+                        if self.prefs.extras_on()
+                            && ui
                             .checkbox(&mut self.prefs.smooth_drag, crate::i18n::tr("Smooth movement"))
                             .on_hover_text(crate::i18n::tr(
                                 "Points and objects follow the pointer softly while dragged; they land where you let go",
@@ -999,7 +1010,8 @@ impl EditorUi {
                             ui.close();
                         }
                         ui.separator();
-                        if ui
+                        if self.prefs.extras_on()
+                            && ui
                             .add_enabled(
                                 self.selected_warp().is_some(),
                                 egui::Button::new(crate::i18n::tr("Sphere Warp…")).shortcut_text(self.sc("sphere-warp")),
@@ -1599,6 +1611,11 @@ impl EditorUi {
                         if p == PanelKind::Bones && !self.prefs.bones_on() {
                             continue;
                         }
+                        if matches!(p, PanelKind::Templates | PanelKind::Mixer)
+                            && !self.prefs.extras_on()
+                        {
+                            continue;
+                        }
                         let was = self.layout.contains(p);
                         let mut open = was;
                         if ui.checkbox(&mut open, crate::i18n::tr(p.title())).changed() {
@@ -1611,14 +1628,16 @@ impl EditorUi {
                         }
                     }
                     ui.separator();
-                    if ui
+                    if self.prefs.extras_on()
+                        && ui
                         .add_enabled(self.session.is_some(), egui::Button::new(crate::i18n::tr("Timelapse…")).shortcut_text(self.sc("timelapse")))
                         .clicked()
                     {
                         self.open_timelapse();
                         ui.close();
                     }
-                    if ui
+                    if self.prefs.extras_on()
+                        && ui
                         .add_enabled(self.session.is_some(), egui::Button::new(crate::i18n::tr("Work Time…")).shortcut_text(self.sc("work-time")))
                         .clicked()
                     {
@@ -2318,7 +2337,8 @@ impl EditorUi {
         self.settings_window(ui);
         self.stats_window(ui);
         if let Some(s) = &mut self.session {
-            s.timelapse_on = s.timelapse_pref.unwrap_or(!self.prefs.timelapse_off);
+            s.timelapse_on =
+                self.prefs.extras_on() && s.timelapse_pref.unwrap_or(!self.prefs.timelapse_off);
         }
         if let (Some(v), Some(s)) = (&mut self.timelapse_view, &self.session)
             && !v.show(ui.ctx(), s)
@@ -2350,7 +2370,9 @@ impl EditorUi {
         self.workspace_windows(ui);
         self.param_edit_window(ui);
         self.param_menu_windows(ui);
-        self.doro.paint(ui.ctx());
+        if self.prefs.extras_on() {
+            self.doro.paint(ui.ctx());
+        }
     }
 
     /// Cubism's Edit Mesh dialog, shown while mesh edit mode is live: the

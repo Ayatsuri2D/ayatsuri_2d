@@ -7,6 +7,7 @@ use super::*;
 
 impl EditorUi {
     pub(super) fn model_new_window(&mut self, ui: &mut Ui) {
+        let extras = self.prefs.extras_on();
         let Some(new) = &mut self.new_model else { return };
         let mut open = true;
         let mut create = false;
@@ -42,7 +43,9 @@ impl EditorUi {
                 ui.weak(crate::i18n::tr(
                     "Angle, eyes, mouth, body and breath, the ids trackers expect.",
                 ));
-                ui.checkbox(&mut new.timelapse, crate::i18n::tr("Record timelapse"));
+                if extras {
+                    ui.checkbox(&mut new.timelapse, crate::i18n::tr("Record timelapse"));
+                }
                 ui.add_space(6.0);
                 if ui.button(crate::i18n::tr("Create")).clicked() {
                     create = true;

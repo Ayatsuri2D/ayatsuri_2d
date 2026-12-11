@@ -97,7 +97,11 @@ impl EditorUi {
             let call = lock(&shared.tools).pop_front();
             let Some(call) = call else { break };
             log::info!("api tool: {}", call.name);
-            let result = self.run_tool(ctx, &call.name, &call.args);
+            let result = if self.prefs.extras_on() {
+                self.run_tool(ctx, &call.name, &call.args)
+            } else {
+                Err("the tool API is off (joey2d_mode in preferences.json)".to_string())
+            };
             if let Err(e) = &result {
                 log::warn!("api tool {} failed: {e}", call.name);
             }
