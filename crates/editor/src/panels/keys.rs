@@ -208,7 +208,7 @@ impl EditorUi {
             "export-animation" if have => {
                 self.open_render(ctx, crate::windows::render::Source::Animation);
             }
-            "export-timelapse" if have => {
+            "export-timelapse" if have && self.prefs.extras_on() => {
                 self.open_render(ctx, crate::windows::render::Source::Timelapse);
             }
             "import-motion" if have => self.pick_motion(),
@@ -236,7 +236,7 @@ impl EditorUi {
                 self.prefs.guide_snap_off = !self.prefs.guide_snap_off;
                 self.prefs.save();
             }
-            "smooth-drag" => {
+            "smooth-drag" if self.prefs.extras_on() => {
                 self.prefs.smooth_drag = !self.prefs.smooth_drag;
                 self.prefs.save();
             }
@@ -281,7 +281,9 @@ impl EditorUi {
                 self.open_skin_dialog(false);
             }
             "skin-params" if have => self.open_skin_dialog(true),
-            "sphere-warp" if self.selected_warp().is_some() => self.open_sphere_dialog(),
+            "sphere-warp" if self.selected_warp().is_some() && self.prefs.extras_on() => {
+                self.open_sphere_dialog()
+            }
             "skin-path" if self.skin_path().is_some() => self.apply_skin(),
             "texture-atlas" if have => self.open_atlas(),
             "artpath-create" if have => {
@@ -330,8 +332,8 @@ impl EditorUi {
             "workspace-animation" => self.set_workspace(Workspace::Animation),
             "animation-details" if have => self.open_anim_details(),
             "auto-key" => self.anim_autokey = !self.anim_autokey,
-            "timelapse" if have => self.open_timelapse(),
-            "work-time" if have => self.show_work_time = true,
+            "timelapse" if have && self.prefs.extras_on() => self.open_timelapse(),
+            "work-time" if have && self.prefs.extras_on() => self.show_work_time = true,
             "workspace-save" => self.show_ws_save = true,
             "workspace-manage" => self.show_ws_manage = true,
             "layout-export" => self.pick_layout(true),
@@ -501,17 +503,18 @@ impl EditorUi {
 
     /// Import Artwork, or Re-import Artwork over the model's own art.
     pub(super) fn pick_artwork(&mut self, reimport: bool) {
+        let exts = self.prefs.art_exts();
         if reimport {
             self.pick_async(PickFor::ReimportPaint, || {
                 rfd::FileDialog::new()
-                    .add_filter(crate::i18n::tr("Artwork"), &["psd", "kra", "clip"])
+                    .add_filter(crate::i18n::tr("Artwork"), exts)
                     .set_title(crate::i18n::tr("Re-import artwork"))
                     .pick_file()
             });
         } else {
             self.pick_async(PickFor::ImportPaint, || {
                 rfd::FileDialog::new()
-                    .add_filter(crate::i18n::tr("Artwork"), &["psd", "kra", "clip"])
+                    .add_filter(crate::i18n::tr("Artwork"), exts)
                     .set_title(crate::i18n::tr("Import artwork into this model"))
                     .pick_file()
             });

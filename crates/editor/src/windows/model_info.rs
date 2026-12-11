@@ -10,6 +10,7 @@ impl EditorUi {
         }
         let mut open = self.show_model_info;
         let default_rec = !self.prefs.timelapse_off;
+        let extras = self.prefs.extras_on();
         crate::windows::Dialog::new(crate::i18n::tr("Project")).open(&mut open).show(
             ui.ctx(),
             |ui| {
@@ -32,13 +33,15 @@ impl EditorUi {
                         &[("width", &c.width), ("height", &c.height), ("ppu", &c.pixels_per_unit)],
                     ));
                     ui.end_row();
-                    ui.label(crate::i18n::tr("Timelapse"));
-                    let mut rec = s.timelapse_pref.unwrap_or(default_rec);
-                    if ui.checkbox(&mut rec, crate::i18n::tr("Record timelapse")).changed() {
-                        s.timelapse_pref = Some(rec);
-                        s.modified = true;
+                    if extras {
+                        ui.label(crate::i18n::tr("Timelapse"));
+                        let mut rec = s.timelapse_pref.unwrap_or(default_rec);
+                        if ui.checkbox(&mut rec, crate::i18n::tr("Record timelapse")).changed() {
+                            s.timelapse_pref = Some(rec);
+                            s.modified = true;
+                        }
+                        ui.end_row();
                     }
-                    ui.end_row();
                 });
                 ui.weak(crate::i18n::tr(
                     "Saved with the project. Settings > General holds the default for new projects.",

@@ -310,21 +310,23 @@ impl EditorUi {
             },
         );
 
-        section(ui, crate::i18n::tr("TIMELAPSE"));
         let mut rec = !self.prefs.timelapse_off;
-        row(
-            ui,
-            crate::i18n::tr("Record timelapse"),
-            crate::i18n::tr(
-                "Keeps every step of building a model in a .timelapse file beside it, for Window > Timelapse",
-            ),
-            |ui| {
-                if ui.checkbox(&mut rec, "").changed() {
-                    self.prefs.timelapse_off = !rec;
-                    save = true;
-                }
-            },
-        );
+        if self.prefs.extras_on() {
+            section(ui, crate::i18n::tr("TIMELAPSE"));
+            row(
+                ui,
+                crate::i18n::tr("Record timelapse"),
+                crate::i18n::tr(
+                    "Keeps every step of building a model in a .timelapse file beside it, for Window > Timelapse",
+                ),
+                |ui| {
+                    if ui.checkbox(&mut rec, "").changed() {
+                        self.prefs.timelapse_off = !rec;
+                        save = true;
+                    }
+                },
+            );
+        }
 
         section(ui, crate::i18n::tr("UPDATES"));
         let mut check = !self.prefs.update_check_off;
@@ -444,7 +446,9 @@ impl EditorUi {
             self.prefs.save();
         }
         // last on the page, out of the way of everyday settings
-        self.settings_experimental(ui);
+        if self.prefs.extras_on() {
+            self.settings_experimental(ui);
+        }
     }
 
     fn settings_appearance(&mut self, ui: &mut Ui) {
@@ -734,23 +738,25 @@ impl EditorUi {
                 }
             },
         );
-        row(
-            ui,
-            crate::i18n::tr("Smooth movement"),
-            crate::i18n::tr(
-                "Points and objects follow the pointer softly while dragged; they land where you let go",
-            ),
-            |ui| {
-                save |= ui.checkbox(&mut self.prefs.smooth_drag, "").changed();
-                let mut amount = self.prefs.smooth_drag_amount();
-                let slider =
-                    egui::Slider::new(&mut amount, 1..=100).text(crate::i18n::tr("Smoothing"));
-                if ui.add_enabled(self.prefs.smooth_drag, slider).changed() {
-                    self.prefs.smooth_drag_amount = amount;
-                    save = true;
-                }
-            },
-        );
+        if self.prefs.extras_on() {
+            row(
+                ui,
+                crate::i18n::tr("Smooth movement"),
+                crate::i18n::tr(
+                    "Points and objects follow the pointer softly while dragged; they land where you let go",
+                ),
+                |ui| {
+                    save |= ui.checkbox(&mut self.prefs.smooth_drag, "").changed();
+                    let mut amount = self.prefs.smooth_drag_amount();
+                    let slider =
+                        egui::Slider::new(&mut amount, 1..=100).text(crate::i18n::tr("Smoothing"));
+                    if ui.add_enabled(self.prefs.smooth_drag, slider).changed() {
+                        self.prefs.smooth_drag_amount = amount;
+                        save = true;
+                    }
+                },
+            );
+        }
         section(ui, crate::i18n::tr("PEN TABLET"));
         row(
             ui,

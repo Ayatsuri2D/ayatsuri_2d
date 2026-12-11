@@ -224,20 +224,23 @@ impl EditorUi {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let ctx2 = ctx.clone();
+        let art = self.prefs.art_exts();
+        let art_label = if self.prefs.extras_on() {
+            crate::i18n::tr("Artwork (Photoshop, Krita, Clip Studio)")
+        } else {
+            crate::i18n::tr("Artwork")
+        };
         let spawned = std::thread::Builder::new().name("file-picker".into()).spawn(move || {
+            let mut all = vec!["aom", "moc3", "cmo3", "json"];
+            all.extend_from_slice(art);
+            all.extend_from_slice(&["png", "jpg", "jpeg"]);
             let picked = rfd::FileDialog::new()
-                .add_filter(
-                    crate::i18n::tr("All supported"),
-                    &["aom", "moc3", "cmo3", "json", "psd", "kra", "clip", "png", "jpg", "jpeg"],
-                )
+                .add_filter(crate::i18n::tr("All supported"), &all)
                 .add_filter(
                     crate::i18n::tr("Ayatsuri / Live2D model"),
                     &["aom", "moc3", "cmo3", "json"],
                 )
-                .add_filter(
-                    crate::i18n::tr("Artwork (Photoshop, Krita, Clip Studio)"),
-                    &["psd", "kra", "clip"],
-                )
+                .add_filter(art_label, art)
                 .add_filter(crate::i18n::tr("Image (PNG, JPEG)"), &["png", "jpg", "jpeg"])
                 .set_title(crate::i18n::tr("Open model or artwork"))
                 .pick_file();
