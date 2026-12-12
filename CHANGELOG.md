@@ -57,6 +57,9 @@
 
 ### Fixed
 
+- **Bones moved only one mesh.** Auto weights bound just the last mesh
+  picked; it now binds every selected mesh to the picked bones in one
+  undo step.
 - The Deform Brush keeps to the Brush Selection (#87): with points
   painted on an object, only those move, each as much as its weight.
 - **Undo in the Edit menu skipped Timeline key edits.** Ctrl+Z took them
