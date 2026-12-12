@@ -922,9 +922,21 @@ impl EditorUi {
         let Some(s) = &mut self.session else { return };
         let model = s.puppet.model();
         let mesh = self.bones.mesh_index(model);
+        // every selected mesh binds, not only the last one picked
+        let mut meshes: Vec<usize> =
+            self.multi_sel.iter().copied().filter(|&m| m < model.art_meshes.len()).collect();
+        if let Some(m) = mesh
+            && !meshes.contains(&m)
+        {
+            meshes.push(m);
+        }
         let picked = self.bones.bones(model);
         let names: Vec<String> = picked.iter().map(|&b| s.deformer_name(b)).collect();
-        let mesh_name = mesh.map_or_else(|| "-".to_string(), |m| s.mesh_name(m));
+        let mesh_name = if meshes.is_empty() {
+            "-".to_string()
+        } else {
+            meshes.iter().map(|&m| s.mesh_name(m)).collect::<Vec<_>>().join(", ")
+        };
         section(
             ui,
             crate::i18n::tr("Weights"),
@@ -945,27 +957,30 @@ impl EditorUi {
             });
         });
         ui.horizontal(|ui| {
-            let can_bind = mesh.is_some() && !picked.is_empty();
+            let can_bind = !meshes.is_empty() && !picked.is_empty();
             if ui
                 .add_enabled(can_bind, egui::Button::new(crate::i18n::tr("Auto weights")))
                 .on_disabled_hover_text(crate::i18n::tr("Select a mesh, then pick its bones"))
                 .clicked()
-                && let Some(mi) = mesh
             {
                 let smooth = self.tool_opts.bones.smoothness;
                 let values: Vec<f32> =
                     (0..s.puppet.model().parameters.len()).map(|p| s.puppet.value(p)).collect();
                 let mut failed = None;
+                // one undo step; a mesh that can't bind leaves the rest bound
                 if s.edit(|m| {
-                    match ayatsuri_core::bone_edit::auto_weights(m, mi, &picked, smooth, &values) {
-                        Ok(()) => true,
-                        Err(e) => {
-                            failed = Some(e);
-                            false
+                    let mut any = false;
+                    for &mi in &meshes {
+                        match ayatsuri_core::bone_edit::auto_weights(
+                            m, mi, &picked, smooth, &values,
+                        ) {
+                            Ok(()) => any = true,
+                            Err(e) => failed = Some(e),
                         }
                     }
+                    any
                 }) {
-                    log::info!("mesh {mi} weighted to {} bone(s)", picked.len());
+                    log::info!("{} mesh(es) weighted to {} bone(s)", meshes.len(), picked.len());
                 }
                 if let Some(e) = failed {
                     super::set_notice(&mut self.notice, super::bones::bind_message(e));
