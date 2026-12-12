@@ -869,7 +869,7 @@ impl EditorUi {
         if self.tool != Tool::DeformBrush
             && let Some(st) = self.dbrush.take()
         {
-            for (live, _, _) in &st.parts {
+            for (live, _, _, _) in &st.parts {
                 live.restore(&mut s.puppet);
             }
             s.dirty = true;
@@ -3524,10 +3524,15 @@ impl EditorUi {
                             })
                             .unwrap_or_default(),
                     };
+                    let key = match t {
+                        LiveTarget::Mesh(m) => (1, m),
+                        LiveTarget::Warp(d) => (2, d),
+                    };
+                    let mask = self.brush_w.get(&key).filter(|w| w.len() == screen.len()).cloned();
                     match LiveDrag::start(&mut s.puppet, t) {
                         Some(live) => {
                             let n = screen.len();
-                            parts.push((live, screen, vec![Vec2::ZERO; n]));
+                            parts.push((live, screen, vec![Vec2::ZERO; n], mask));
                         }
                         None => between += 1,
                     }
@@ -3565,11 +3570,13 @@ impl EditorUi {
                 if delta.length_sq() > 0.0 {
                     let (hard, strength) =
                         (self.dbrush_hardness, self.dbrush_strength * pen_strength);
-                    for (live, start, shifts) in &mut st.parts {
+                    for (live, start, shifts, mask) in &mut st.parts {
                         for (j, sh) in shifts.iter_mut().enumerate() {
                             let Some(&p0) = start.get(j) else { continue };
+                            let sel =
+                                mask.as_ref().map_or(1.0, |m| m.get(j).copied().unwrap_or(0.0));
                             let t = (p0 + *sh).distance(from) / r;
-                            let w = brush_falloff(t, hard) * strength;
+                            let w = brush_falloff(t, hard) * strength * sel;
                             if w > 0.0 {
                                 *sh += delta * w;
                             }
@@ -3588,13 +3595,13 @@ impl EditorUi {
             if (resp.drag_stopped() || !any_down)
                 && let Some(st) = self.dbrush.take()
             {
-                for (live, _, _) in &st.parts {
+                for (live, _, _, _) in &st.parts {
                     live.restore(&mut s.puppet);
                 }
                 let plan: BrushPlan = st
                     .parts
                     .iter()
-                    .map(|(live, _, shifts)| {
+                    .map(|(live, _, shifts, _)| {
                         let moves: Vec<(usize, f32, f32)> = shifts
                             .iter()
                             .enumerate()

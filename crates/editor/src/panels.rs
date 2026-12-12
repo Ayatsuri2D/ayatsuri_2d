@@ -1236,8 +1236,13 @@ enum LiveTarget {
 
 type BrushPlan = Vec<(LiveTarget, usize, Vec<(usize, f32, f32)>)>;
 
+type StrokePart = (LiveDrag, Vec<Pos2>, Vec<Vec2>, Option<Vec<f32>>);
+
 struct DeformStroke {
-    parts: Vec<(LiveDrag, Vec<Pos2>, Vec<Vec2>)>,
+    /// Per object: the drag, its points on screen where the stroke began,
+    /// how far each has moved, and the brush selection's weights (#87):
+    /// with any painted, only selected points move, scaled by their weight.
+    parts: Vec<StrokePart>,
     last: Pos2,
     /// Shift held: where it went down, and the axis the stroke is held to
     /// (true for X) once it has moved far enough to tell.
