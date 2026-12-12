@@ -56,6 +56,9 @@
   itself, as before (#70).
 
 ### Fixed
+
+- The Deform Brush keeps to the Brush Selection (#87): with points
+  painted on an object, only those move, each as much as its weight.
 - **Undo in the Edit menu skipped Timeline key edits.** Ctrl+Z took them
   back only in the Animation workspace, and the menu never did. Both now
   undo key edits first wherever the Timeline or Templates palette is
