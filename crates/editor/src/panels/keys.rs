@@ -127,6 +127,13 @@ impl EditorUi {
                     log::info!("guide lines cleared");
                 }
             }
+            // V + drag sets the Deform Brush's hardness, so with that brush
+            // in hand the guide waits for V to come up without a drag
+            "guide-v-mouse"
+                if have && self.tool == Tool::DeformBrush && self.mesh_edit.is_none() =>
+            {
+                self.guide_tap.get_or_insert((false, ctx.pointer_latest_pos()));
+            }
             "guide-h-mouse" | "guide-v-mouse" | "guide-both-mouse" if have => {
                 let which = match id {
                     "guide-h-mouse" => Some(false),

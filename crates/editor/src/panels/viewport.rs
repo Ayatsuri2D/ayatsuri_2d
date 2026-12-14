@@ -3402,25 +3402,41 @@ impl EditorUi {
         }
     }
 
-    /// The Deform Brush: a soft push of the points under the brush.
+    /// The Deform Brush: push, expand or (on a warp) smooth the points
+    /// under the brush.
     fn deform_brush_tool(&mut self, ui: &mut Ui, cx: &Scene) {
+        use crate::brush::{self, DeformKind};
         let Scene { view, c, scale, space, resp, .. } = *cx;
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
         let Some(s) = &mut self.session else {
             return;
         };
         if self.tool == Tool::DeformBrush && !space && self.mesh_edit.is_none() {
-            let sizing = size_brush(ui, resp, &mut self.tool_opts.brush_size, 4.0);
+            let kind = self.dbrush_kind;
+            let set = self.dbrush_sets.of(kind);
+            let sizing = size_brush(ui, resp, &mut set.size, 4.0);
+            let turning = turn_brush(ui, resp, &mut set.angle, Some(&mut set.hardness));
+            let sizing = sizing || turning;
+            let set = *set;
             // a pen's pressure sizes and weights the stroke as set
             let (pen_size, pen_strength) = self.pen.brush(&self.prefs);
-            let r = self.tool_opts.brush_size.clamp(4.0, 400.0) * pen_size;
-            let (ptr, any_down) =
-                ui.ctx().input(|i| (i.pointer.latest_pos(), i.pointer.any_down()));
+            let r = set.size.clamp(4.0, 400.0) * pen_size;
+            let (ptr, any_down, primary, shift, dt) = ui.ctx().input(|i| {
+                (
+                    i.pointer.latest_pos(),
+                    i.pointer.any_down(),
+                    i.pointer.primary_down(),
+                    i.modifiers.shift,
+                    i.stable_dt.clamp(0.0, 0.1),
+                )
+            });
             let k_unit = 1.0 / (scale * c.pixels_per_unit);
             let targets: Vec<LiveTarget> = match self.selected {
                 Some(Sel::Deformer(d)) if s.puppet.warp_grid(d).is_some() => {
                     vec![LiveTarget::Warp(d)]
                 }
+                // shaping evens out a warp's grid and has nothing to do on a mesh
+                _ if kind == DeformKind::Shape => Vec::new(),
                 _ => {
                     let mut v = self.multi_sel.clone();
                     if let Some(Sel::Mesh(m)) = self.selected
@@ -3493,12 +3509,22 @@ impl EditorUi {
                     log::info!("parameters snapped to the nearest keys");
                 }
             }
-            if resp.drag_started()
+            // pushing follows the drag; expanding and shaping work while
+            // the button is held, so they start on the press
+            let press = match kind {
+                DeformKind::Push => resp.drag_started(),
+                _ => self.dbrush.is_none() && primary && resp.is_pointer_button_down_on(),
+            };
+            if press
                 && !sizing
                 && let Some(p) = ptr
             {
                 if targets.is_empty() {
-                    log::info!("Deform Brush: select meshes or a warp deformer first");
+                    if kind == DeformKind::Shape {
+                        log::info!("Warp shaping brush: select a warp deformer first");
+                    } else {
+                        log::info!("Deform Brush: select meshes or a warp deformer first");
+                    }
                 }
                 let mut parts = Vec::new();
                 let mut between = 0usize;
@@ -3542,11 +3568,59 @@ impl EditorUi {
                         "Deform Brush: {between} object(s) sit between keys; put the parameters on a key to brush them"
                     );
                 }
-                self.dbrush = Some(DeformStroke { parts, last: p, lock: None });
+                self.dbrush = Some(DeformStroke { parts, last: p, lock: None, kind });
+            }
+            if !sizing
+                && primary
+                && let (Some(st), Some(p)) = (&mut self.dbrush, ptr)
+                && st.kind != DeformKind::Push
+            {
+                st.last = p;
+                // held still, the brush keeps working: time, not travel,
+                // sets how far the points go
+                ui.ctx().request_repaint();
+                let (hard, strength) = (set.hardness, set.strength * pen_strength);
+                for (live, start, shifts, mask) in &mut st.parts {
+                    let cur: Vec<Pos2> =
+                        start.iter().zip(shifts.iter()).map(|(a, d)| *a + *d).collect();
+                    let goal = match (st.kind, live.target) {
+                        (DeformKind::Shape, LiveTarget::Warp(d)) => {
+                            let Some((_, rows, cols)) = s.puppet.warp_grid(d) else { continue };
+                            brush::relax_targets(&cur, rows as usize, cols as usize)
+                        }
+                        (DeformKind::Shape, LiveTarget::Mesh(_)) => continue,
+                        _ => Vec::new(),
+                    };
+                    for (j, sh) in shifts.iter_mut().enumerate() {
+                        let Some(&q) = cur.get(j) else { continue };
+                        let sel = mask.as_ref().map_or(1.0, |m| m.get(j).copied().unwrap_or(0.0));
+                        let t = brush::reach(q - p, r, set.shape, set.angle);
+                        let w = brush::falloff(t, hard) * strength * sel;
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        match goal.get(j) {
+                            Some(g) => *sh += (*g - q) * (w * brush::RELAX_RATE * dt).min(1.0),
+                            None => {
+                                *sh +=
+                                    brush::expand_step(q, p, w, brush::EXPAND_RATE * r * dt, shift);
+                            }
+                        }
+                    }
+                    let moved: Vec<(usize, Vec2)> = shifts
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .filter(|(_, d)| d.length_sq() > 0.0)
+                        .collect();
+                    live.show(&mut s.puppet, &moved, k_unit);
+                }
+                s.dirty = true;
             }
             if !sizing
                 && resp.dragged()
                 && let (Some(st), Some(mut p)) = (&mut self.dbrush, ptr)
+                && st.kind == DeformKind::Push
             {
                 // Shift holds the stroke to X or Y, whichever it moves along
                 // first, from where Shift went down
@@ -3568,15 +3642,14 @@ impl EditorUi {
                 let from = st.last;
                 st.last = p;
                 if delta.length_sq() > 0.0 {
-                    let (hard, strength) =
-                        (self.dbrush_hardness, self.dbrush_strength * pen_strength);
+                    let (hard, strength) = (set.hardness, set.strength * pen_strength);
                     for (live, start, shifts, mask) in &mut st.parts {
                         for (j, sh) in shifts.iter_mut().enumerate() {
                             let Some(&p0) = start.get(j) else { continue };
                             let sel =
                                 mask.as_ref().map_or(1.0, |m| m.get(j).copied().unwrap_or(0.0));
-                            let t = (p0 + *sh).distance(from) / r;
-                            let w = brush_falloff(t, hard) * strength * sel;
+                            let t = brush::reach(p0 + *sh - from, r, set.shape, set.angle);
+                            let w = brush::falloff(t, hard) * strength * sel;
                             if w > 0.0 {
                                 *sh += delta * w;
                             }
@@ -3648,14 +3721,22 @@ impl EditorUi {
             if let Some(p) = ptr
                 && view.contains(p)
             {
-                brush_ring(ui.ctx(), view, p, r, theme::pal().accent);
-                if self.dbrush_hardness > 0.02 {
-                    brush_ring(
+                // a contracting brush shows dimmer than a growing one
+                let col = if kind == DeformKind::Expand && shift {
+                    theme::pal().accent.gamma_multiply(0.6)
+                } else {
+                    theme::pal().accent
+                };
+                brush_outline(ui.ctx(), view, p, r, set.shape, set.angle, col);
+                if set.hardness > 0.02 {
+                    brush_outline(
                         ui.ctx(),
                         view,
                         p,
-                        r * self.dbrush_hardness,
-                        theme::pal().accent.gamma_multiply(0.5),
+                        r * set.hardness,
+                        set.shape,
+                        set.angle,
+                        col.gamma_multiply(0.5),
                     );
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
@@ -3678,7 +3759,8 @@ impl EditorUi {
         // the stroke doesn't matter; B + drag sizes the brush; Esc clears.
         // The arrow tool then moves every painted point by its weight.
         if self.tool == Tool::BrushSelect && !space && self.mesh_edit.is_none() {
-            let b_down = size_brush(ui, resp, &mut self.tool_opts.brush_size, 2.0);
+            let b_down = size_brush(ui, resp, &mut self.tool_opts.brush_size, 2.0)
+                | turn_brush(ui, resp, &mut self.bsel_angle, None);
             let (ptr, alt, esc) = ui.ctx().input(|i| {
                 (i.pointer.latest_pos(), i.modifiers.alt, i.key_pressed(egui::Key::Escape))
             });
@@ -3766,9 +3848,10 @@ impl EditorUi {
                             w.resize(pts.len(), 0.0);
                         }
                         for (q, wt) in pts.iter().zip(w.iter_mut()) {
-                            let d = q.distance(p);
-                            if d < r {
-                                let t = 1.0 - d / r;
+                            let d =
+                                crate::brush::reach(*q - p, r, self.bsel_shape, self.bsel_angle);
+                            if d < 1.0 {
+                                let t = 1.0 - d;
                                 let f = t * t * (3.0 - 2.0 * t);
                                 *wt = (*wt + sign * self.brush_weight * pen_strength * f)
                                     .clamp(0.0, 1.0);
@@ -3789,7 +3872,15 @@ impl EditorUi {
                 && resp.hovered()
             {
                 let col = if alt { theme::pal().text_faint } else { self.disp.weight_color };
-                brush_ring(ui.ctx(), view, p, r, col.gamma_multiply(2.0));
+                brush_outline(
+                    ui.ctx(),
+                    view,
+                    p,
+                    r,
+                    self.bsel_shape,
+                    self.bsel_angle,
+                    col.gamma_multiply(2.0),
+                );
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
             }
         }

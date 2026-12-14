@@ -1873,5 +1873,14 @@
   "Valid": "Valid",
   "With the selection tool, dragging a controller moves its parameters and keys them at the playhead.": "Dengan alat seleksi, menyeret kontroler menggerakkan parameternya dan memberi key pada playhead.",
   "Write the controllers' following as parameter keys and remove the controllers.": "Tulis pengikutan kontroler sebagai key parameter dan hapus kontrolernya.",
-  "{n} controllers selected": "{n} kontroler dipilih"
+  "{n} controllers selected": "{n} kontroler dipilih",
+  "Deform": "Deformasi",
+  "Expansion": "Ekspansi",
+  "Warp shaping": "Pembentukan warp",
+  "Select a warp deformer to shape it.": "Pilih warp deformer untuk dibentuk.",
+  "Brush shape": "Bentuk kuas",
+  "Circle": "Lingkaran",
+  "Square": "Persegi",
+  "Line": "Garis",
+  "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.": "Deformasi: seret di atas mesh yang dipilih, atau grid warp deformer yang dipilih, untuk mendorong titik-titiknya mengikuti goresan.\n\nEkspansi: tahan tombol untuk menggembungkan bagian di bawah kuas; tahan juga Shift untuk menyusutkannya.\n\nPembentukan warp: sapukan kuas di atas titik pembagi warp deformer yang dipilih untuk meratakannya, sehingga titik yang menumpuk terurai. Keempat sudut tetap di tempat.\n\nTitik di dalam inti keras bergerak penuh, sisanya makin sedikit ke arah tepi. Setiap jenis kuas menyimpan pengaturannya sendiri. Suntingan masuk ke keyform tempat parameter berada, satu langkah urung per goresan.\n\nB + seret atau [ dan ] mengubah ukuran kuas, C + seret memutar kuas persegi atau garis, V + seret mengatur kekerasan."
 }

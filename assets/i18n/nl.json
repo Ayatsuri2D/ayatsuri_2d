@@ -1873,5 +1873,14 @@
   "Valid": "Geldig",
   "With the selection tool, dragging a controller moves its parameters and keys them at the playhead.": "Met het selectiegereedschap verplaatst slepen aan een controller zijn parameters en zet er sleutels voor op de afspeelkop.",
   "Write the controllers' following as parameter keys and remove the controllers.": "Schrijf het volgen van de controllers als parametersleutels en verwijder de controllers.",
-  "{n} controllers selected": "{n} controllers geselecteerd"
+  "{n} controllers selected": "{n} controllers geselecteerd",
+  "Deform": "Vervormen",
+  "Expansion": "Uitzetten",
+  "Warp shaping": "Warp vormen",
+  "Select a warp deformer to shape it.": "Selecteer een warp-deformer om hem te vormen.",
+  "Brush shape": "Penseelvorm",
+  "Circle": "Cirkel",
+  "Square": "Vierkant",
+  "Line": "Lijn",
+  "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.": "Vervormen: sleep over de geselecteerde meshes, of het raster van een geselecteerde warp-deformer, om hun punten langs de streek te duwen.\n\nUitzetten: houd de knop ingedrukt om op te blazen wat onder het penseel ligt; houd ook Shift ingedrukt om het te laten krimpen.\n\nWarp vormen: strijk over de verdeelpunten van een geselecteerde warp-deformer om ze gelijkmatig te verdelen, wat ingeklapte punten ontwart. De hoeken blijven staan.\n\nPunten binnen de harde kern bewegen volledig, de rest minder naar de rand toe. Elk penseeltype bewaart zijn eigen instellingen. Bewerkingen komen in de keyform waar de parameters op staan, één ongedaan-maakstap per streek.\n\nB + slepen of [ en ] wijzigen de penseelgrootte, C + slepen draait een vierkant of lijnpenseel, V + slepen stelt de hardheid in."
 }

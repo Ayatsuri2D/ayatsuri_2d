@@ -1873,5 +1873,14 @@
   "Valid": "有効",
   "With the selection tool, dragging a controller moves its parameters and keys them at the playhead.": "選択ツールでコントローラーをドラッグすると、そのパラメータが動き、再生ヘッドにキーが打たれます。",
   "Write the controllers' following as parameter keys and remove the controllers.": "コントローラーの追従をパラメータのキーとして書き込み、コントローラーを削除します。",
-  "{n} controllers selected": "{n} 個のコントローラーを選択中"
+  "{n} controllers selected": "{n} 個のコントローラーを選択中",
+  "Deform": "変形",
+  "Expansion": "膨張",
+  "Warp shaping": "ワープ整形",
+  "Select a warp deformer to shape it.": "整形するワープデフォーマを選択してください。",
+  "Brush shape": "ブラシの形",
+  "Circle": "円",
+  "Square": "四角",
+  "Line": "線",
+  "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.": "変形: 選択したメッシュや、選択したワープデフォーマのグリッドの上をドラッグすると、点がストロークに沿って押されます。\n\n膨張: ボタンを押し続けるとブラシの下が膨らみます。Shift も押していると縮みます。\n\nワープ整形: 選択したワープデフォーマの分割点の上をなぞると点が均等に整い、潰れた分割点がほどけます。四隅は動きません。\n\n硬い中心部の点は完全に動き、外側ほど弱くなります。ブラシの種類ごとに設定が別々に保存されます。編集はパラメータが置かれているキーフォームに入り、1ストロークが1回の取り消し単位です。\n\nB+ドラッグ、または [ と ] でブラシサイズ、C+ドラッグで四角や線のブラシの角度、V+ドラッグで硬さを変えます。"
 }

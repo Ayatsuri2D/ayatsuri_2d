@@ -12,6 +12,7 @@ mod atlas;
 mod audio;
 mod bend_path;
 mod breath;
+mod brush;
 mod color_pick;
 mod diagnose;
 mod discord;

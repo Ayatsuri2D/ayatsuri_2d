@@ -325,6 +325,18 @@ impl EditorUi {
                 }
             }
         }
+        if let Some((dragged, at)) = self.guide_tap {
+            let (down, moved) =
+                ui.ctx().input(|i| (i.key_down(egui::Key::V), i.pointer.is_decidedly_dragging()));
+            if down {
+                self.guide_tap = Some((dragged || moved, at));
+            } else {
+                self.guide_tap = None;
+                if !dragged && let Some(p) = at {
+                    self.pending_guide = Some(GuideCmd::Mouse(Some(true), p));
+                }
+            }
+        }
         if self.update.checking() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
         }

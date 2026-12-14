@@ -1873,5 +1873,14 @@
   "Valid": "有效",
   "With the selection tool, dragging a controller moves its parameters and keys them at the playhead.": "用选择工具拖动控制器会移动其参数，并在播放头处设置关键帧。",
   "Write the controllers' following as parameter keys and remove the controllers.": "将控制器的跟随写入为参数关键帧，并移除控制器。",
-  "{n} controllers selected": "已选择 {n} 个控制器"
+  "{n} controllers selected": "已选择 {n} 个控制器",
+  "Deform": "变形",
+  "Expansion": "膨胀",
+  "Warp shaping": "弯曲整形",
+  "Select a warp deformer to shape it.": "请选择要整形的弯曲变形器。",
+  "Brush shape": "笔刷形状",
+  "Circle": "圆形",
+  "Square": "方形",
+  "Line": "线",
+  "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.": "变形:在选中的网格或选中的弯曲变形器网格上拖动,可沿笔画推动其点。\n\n膨胀:按住按钮可使笔刷下的部分膨胀;同时按住 Shift 则收缩。\n\n弯曲整形:在选中的弯曲变形器的分割点上涂抹,使其均匀排列,可解开挤在一起的分割点。四个角保持不动。\n\n硬核心内的点完全移动,越靠边缘移动越少。每种笔刷类型各自保存设置。编辑写入参数所在的关键形态,每一笔为一次撤销。\n\nB + 拖动或 [ 和 ] 调整笔刷大小,C + 拖动旋转方形或线形笔刷,V + 拖动设置硬度。"
 }
