@@ -932,8 +932,12 @@ pub struct EditorUi {
     tdeform_paused_physics: bool,
     /// Why the Temporary Deform Tool would not start, shown in a window.
     tdeform_error: Option<&'static str>,
-    dbrush_hardness: f32,
-    dbrush_strength: f32,
+    /// The Deform Brush in hand, and each kind's own settings.
+    dbrush_kind: crate::brush::DeformKind,
+    dbrush_sets: crate::brush::KindSettings,
+    /// V went down over the Deform Brush: a drag with it held sets the
+    /// hardness, a tap still lays a vertical guide where it was pressed.
+    guide_tap: Option<(bool, Option<Pos2>)>,
     /// The pen tablet's pressure, read each frame.
     pub(crate) pen: crate::pen::Pen,
     show_guides: bool,
@@ -976,6 +980,9 @@ pub struct EditorUi {
     brush_w: std::collections::HashMap<(u8, usize), Vec<f32>>,
     /// How much one brush pass adds, 0..1.
     brush_weight: f32,
+    /// Brush Selection's shape and angle (degrees).
+    bsel_shape: crate::brush::Shape,
+    bsel_angle: f32,
     /// Where the last brush dab landed, for spacing dabs by distance.
     brush_last: Option<Pos2>,
 
@@ -1247,19 +1254,8 @@ struct DeformStroke {
     /// Shift held: where it went down, and the axis the stroke is held to
     /// (true for X) once it has moved far enough to tell.
     lock: Option<(Pos2, Option<bool>)>,
-}
-
-/// The brush's pull at `t` (distance over radius): full inside the hard
-/// core, then a smooth fade to nothing at the edge.
-fn brush_falloff(t: f32, hardness: f32) -> f32 {
-    if t >= 1.0 {
-        0.0
-    } else if t <= hardness {
-        1.0
-    } else {
-        let u = (1.0 - t) / (1.0 - hardness).max(1e-4);
-        u * u * (3.0 - 2.0 * u)
-    }
+    /// The brush the stroke began with.
+    kind: crate::brush::DeformKind,
 }
 
 /// Ask for the next animation frame straight away; under an FPS cap the
@@ -2096,8 +2092,9 @@ impl Default for EditorUi {
             tdeform_rows: 3,
             tdeform_paused_physics: false,
             tdeform_error: None,
-            dbrush_hardness: 0.3,
-            dbrush_strength: 0.7,
+            dbrush_kind: crate::brush::DeformKind::Push,
+            dbrush_sets: crate::brush::KindSettings::default(),
+            guide_tap: None,
             pen: Default::default(),
             show_guides: true,
             show_guide_images: true,
@@ -2118,6 +2115,8 @@ impl Default for EditorUi {
             disp: tool_details::DisplayOpts::default(),
             brush_w: std::collections::HashMap::new(),
             brush_weight: 0.11,
+            bsel_shape: crate::brush::Shape::Circle,
+            bsel_angle: 0.0,
             brush_last: None,
 
             bezier_div: std::collections::HashMap::new(),
@@ -4100,6 +4099,31 @@ fn size_brush(ui: &Ui, resp: &egui::Response, size: &mut f32, min: f32) -> bool 
     b
 }
 
+/// C + drag turns a square or line brush and V + drag sets its hardness,
+/// the way B + drag sizes it (right or up turns or hardens). True while
+/// either is held, so the drag adjusts the brush instead of painting.
+/// Without a hardness, V is left to its own shortcut.
+fn turn_brush(ui: &Ui, resp: &egui::Response, angle: &mut f32, hardness: Option<&mut f32>) -> bool {
+    if ui.ctx().egui_wants_keyboard_input() {
+        return false;
+    }
+    let (c, v, delta) = ui.ctx().input(|i| {
+        let plain = !i.modifiers.command && !i.modifiers.alt;
+        (plain && i.key_down(egui::Key::C), plain && i.key_down(egui::Key::V), i.pointer.delta())
+    });
+    let dragging = resp.dragged() || resp.drag_started();
+    let amount = delta.x - delta.y;
+    if c && dragging {
+        // a line looks the same turned half way round; a square sooner
+        *angle = (*angle + amount * 0.5).rem_euclid(180.0);
+    }
+    let Some(hard) = hardness else { return c };
+    if v && dragging {
+        *hard = (*hard + amount / 200.0).clamp(0.0, 0.95);
+    }
+    c || v
+}
+
 /// The ArtPath under a canvas point (pixels): inside a closed outline, or
 /// within `slack` of an open one's stroke. Its mesh index.
 fn art_path_at(model: &Model, px: f32, py: f32, slack: f32) -> Option<usize> {
@@ -5176,6 +5200,32 @@ fn brush_ring(ctx: &egui::Context, view: Rect, at: Pos2, r: f32, color: Color32)
         .with_clip_rect(view);
     painter.circle_stroke(at, r, Stroke::new(3.0, Color32::from_black_alpha(140)));
     painter.circle_stroke(at, r, Stroke::new(1.4, color));
+}
+
+/// The brush's outline in its shape: a ring for a circle, else its square
+/// or line turned to its angle.
+fn brush_outline(
+    ctx: &egui::Context,
+    view: Rect,
+    at: Pos2,
+    r: f32,
+    shape: crate::brush::Shape,
+    angle: f32,
+    color: Color32,
+) {
+    let Some(corners) = crate::brush::outline(at, r, shape, angle) else {
+        brush_ring(ctx, view, at, r, color);
+        return;
+    };
+    let painter = ctx
+        .layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("brush-ring")))
+        .with_clip_rect(view);
+    let path = corners.to_vec();
+    painter.add(egui::Shape::closed_line(
+        path.clone(),
+        Stroke::new(3.0, Color32::from_black_alpha(140)),
+    ));
+    painter.add(egui::Shape::closed_line(path, Stroke::new(1.4, color)));
 }
 
 #[cfg(test)]

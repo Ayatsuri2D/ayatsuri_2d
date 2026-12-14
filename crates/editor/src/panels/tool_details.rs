@@ -127,6 +127,27 @@ fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
 }
 
 /// A run of rows with even spacing.
+/// A brush's shape picker, and its angle for the shapes that turn.
+fn brush_shape_rows(ui: &mut Ui, shape: &mut crate::brush::Shape, angle: &mut f32) {
+    use crate::brush::Shape;
+    row(ui, crate::i18n::tr("Brush shape"), |ui| {
+        // right to left: listed backward so they read Circle, Square, Line
+        for s in Shape::ALL.into_iter().rev() {
+            let label = match s {
+                Shape::Circle => crate::i18n::tr("Circle"),
+                Shape::Square => crate::i18n::tr("Square"),
+                Shape::Line => crate::i18n::tr("Line"),
+            };
+            ui.selectable_value(shape, s, label);
+        }
+    });
+    if *shape != Shape::Circle {
+        row(ui, crate::i18n::tr("Angle"), |ui| {
+            ui.add(egui::Slider::new(angle, 0.0..=180.0).suffix("°"));
+        });
+    }
+}
+
 fn grid(ui: &mut Ui, _id: &str, body: impl FnOnce(&mut Ui)) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 5.0;
@@ -1270,31 +1291,52 @@ impl EditorUi {
 
     fn td_brush(&mut self, ui: &mut Ui) {
         if self.tool == Tool::DeformBrush {
+            use crate::brush::DeformKind;
             section(
                 ui,
                 crate::i18n::tr("Deform Brush"),
-                "Drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke. Points inside the hard core move fully, the rest less toward the edge. The art follows as you paint; the stroke lands in the keyform the parameters sit on, as one undo step.\n\nB + drag or [ and ] size the brush.",
+                "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.",
             );
+            ui.horizontal_wrapped(|ui| {
+                for kind in DeformKind::ALL {
+                    let label = match kind {
+                        DeformKind::Push => crate::i18n::tr("Deform"),
+                        DeformKind::Expand => crate::i18n::tr("Expansion"),
+                        DeformKind::Shape => crate::i18n::tr("Warp shaping"),
+                    };
+                    ui.selectable_value(&mut self.dbrush_kind, kind, label);
+                }
+            });
+            let warp = matches!(self.selected, Some(Sel::Deformer(d))
+                if self.session.as_ref().is_some_and(|s| s.puppet.warp_grid(d).is_some()));
+            if self.dbrush_kind == DeformKind::Shape && !warp {
+                ui.label(
+                    egui::RichText::new(crate::i18n::tr("Select a warp deformer to shape it."))
+                        .color(theme::pal().text_faint),
+                );
+            }
+            let set = self.dbrush_sets.of(self.dbrush_kind);
             grid(ui, "td-dbrush", |ui| {
                 row(ui, crate::i18n::tr("Brush size"), |ui| {
                     ui.add(
-                        egui::Slider::new(&mut self.tool_opts.brush_size, 4.0..=400.0)
+                        egui::Slider::new(&mut set.size, 4.0..=400.0)
                             .logarithmic(true)
                             .suffix(" px"),
                     );
                 });
                 row(ui, crate::i18n::tr("Strength"), |ui| {
                     ui.add(
-                        egui::Slider::new(&mut self.dbrush_strength, 0.05..=1.0)
+                        egui::Slider::new(&mut set.strength, 0.05..=1.0)
                             .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
                     );
                 });
                 row(ui, crate::i18n::tr("Hardness"), |ui| {
                     ui.add(
-                        egui::Slider::new(&mut self.dbrush_hardness, 0.0..=0.95)
+                        egui::Slider::new(&mut set.hardness, 0.0..=0.95)
                             .custom_formatter(|v, _| format!("{:.0}%", v * 100.0)),
                     );
                 });
+                brush_shape_rows(ui, &mut set.shape, &mut set.angle);
             });
             return;
         }
@@ -1317,6 +1359,7 @@ impl EditorUi {
                         .suffix(" px"),
                 );
             });
+            brush_shape_rows(ui, &mut self.bsel_shape, &mut self.bsel_angle);
         });
         if ui.button(crate::i18n::tr("Clear selection")).clicked() {
             self.brush_w.clear();

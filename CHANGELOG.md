@@ -6,6 +6,18 @@
 - **Indonesian.** The interface is now also in Bahasa Indonesia
   (Settings > General > Language; a system set to Indonesian picks it).
   Translated with tools, so corrections are welcome.
+- **Deform Brush types and shapes (#86).** Tool Details now picks one of
+  three brushes: Deform pushes points along the stroke as before,
+  Expansion swells what is under the brush while the button is held
+  (Shift shrinks it), and Warp shaping evens out a selected warp
+  deformer's division points, which untangles collapsed ones (the corners
+  stay put). Each type keeps its own size, strength, hardness, shape and
+  angle. Brushes can be a circle, a square or a thin line, turned by
+  Angle; the cursor shows the shape. C + drag turns the brush and V +
+  drag sets its hardness, as B + drag sizes it (a tap on V still lays a
+  guide). Brush Selection gets the same shapes and angle. Edits land in
+  the current keyform, one undo step per stroke, and a brush selection
+  still limits which points move.
 - **Parameter controllers.** In the Animation workspace the new Parameter
   Controller tool puts handles on the model that move many parameters at
   once: click for a single-point controller on the frontmost art mesh,

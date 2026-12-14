@@ -1873,5 +1873,14 @@
   "Valid": "유효",
   "With the selection tool, dragging a controller moves its parameters and keys them at the playhead.": "선택 도구로 컨트롤러를 드래그하면 파라미터가 움직이고 재생 헤드에 키가 찍힙니다.",
   "Write the controllers' following as parameter keys and remove the controllers.": "컨트롤러의 추종을 파라미터 키로 기록하고 컨트롤러를 삭제합니다.",
-  "{n} controllers selected": "컨트롤러 {n}개 선택됨"
+  "{n} controllers selected": "컨트롤러 {n}개 선택됨",
+  "Deform": "변형",
+  "Expansion": "팽창",
+  "Warp shaping": "워프 정형",
+  "Select a warp deformer to shape it.": "정형할 워프 디포머를 선택하세요.",
+  "Brush shape": "브러시 모양",
+  "Circle": "원",
+  "Square": "사각형",
+  "Line": "선",
+  "Deform: drag over the selected meshes, or a selected warp deformer's grid, to push their points along the stroke.\n\nExpansion: hold the button to swell what is under the brush; hold Shift as well to shrink it.\n\nWarp shaping: brush over a selected warp deformer's division points to even them out, which untangles collapsed points. The corners stay put.\n\nPoints inside the hard core move fully, the rest less toward the edge. Each brush type keeps its own settings. Edits land in the keyform the parameters sit on, one undo step per stroke.\n\nB + drag or [ and ] size the brush, C + drag turns a square or line brush, V + drag sets the hardness.": "변형: 선택한 메시나 선택한 워프 디포머의 그리드 위를 드래그하면 점이 스트로크를 따라 밀립니다.\n\n팽창: 버튼을 누르고 있으면 브러시 아래가 부풀어 오릅니다. Shift도 누르면 줄어듭니다.\n\n워프 정형: 선택한 워프 디포머의 분할점 위를 칠하면 점이 고르게 정리되어 뭉친 분할점이 풀립니다. 네 모서리는 움직이지 않습니다.\n\n단단한 중심부의 점은 완전히 움직이고 가장자리로 갈수록 덜 움직입니다. 브러시 종류마다 설정이 따로 저장됩니다. 편집은 파라미터가 놓인 키폼에 들어가며 스트로크 하나가 실행 취소 한 번입니다.\n\nB + 드래그 또는 [ 와 ] 로 브러시 크기, C + 드래그로 사각형이나 선 브러시의 각도, V + 드래그로 경도를 바꿉니다."
 }
