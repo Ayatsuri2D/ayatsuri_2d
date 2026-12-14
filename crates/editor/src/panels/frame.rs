@@ -6,6 +6,24 @@
 use super::*;
 
 impl EditorUi {
+    /// Closing with unsaved work stops at a dialog first. Runs from the
+    /// app's logic hook, not `ui`: a window that is minimized or hidden
+    /// behind another (closed from the taskbar) gets no `ui` pass, and
+    /// the close would go through unasked.
+    pub fn guard_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().close_requested())
+            && !self.force_close
+            && self.session.as_ref().is_some_and(|s| s.modified)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // bring the window back so the dialog can be seen
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            ctx.request_repaint();
+            self.confirm_close = Some(1);
+        }
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
         self.limit_frame();
         // the real time since the last frame; after a pause (the editor was
@@ -229,14 +247,6 @@ impl EditorUi {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
                 self.sent_title = title;
             }
-        }
-        // closing with unsaved work stops at a dialog first
-        if ui.ctx().input(|i| i.viewport().close_requested())
-            && !self.force_close
-            && self.session.as_ref().is_some_and(|s| s.modified)
-        {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.confirm_close = Some(1);
         }
         self.drop_stale_selection();
         if let Some(c) = self.canvas_cmd.take() {

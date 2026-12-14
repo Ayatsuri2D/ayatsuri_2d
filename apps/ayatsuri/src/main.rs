@@ -99,6 +99,10 @@ impl Default for RepaintTrace {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.editor.guard_close(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, eframe_frame: &mut eframe::Frame) {
         // a bug in one frame must never take the whole editor down: the
         // panic hook has already logged it with a backtrace, the editor
