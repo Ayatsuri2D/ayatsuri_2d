@@ -61,6 +61,9 @@
 
 ### Fixed
 
+- **Closing from the taskbar skipped Unsaved Changes.** With the window
+  minimized or behind another app, closing it quit at once and the work
+  was lost; it now comes back to the front and asks first.
 - **Bones moved only one mesh.** Auto weights bound just the last mesh
   picked; it now binds every selected mesh to the picked bones in one
   undo step.
