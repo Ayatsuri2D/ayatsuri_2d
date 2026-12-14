@@ -7,7 +7,8 @@
 //! calls them, so they may allocate.
 
 use ayatsuri_format::model::{
-    Binding, BoneData, Deformer, DeformerKind, IkConstraint, Inherit, Model, RotationData, Skin,
+    Binding, BoneData, BoneSet, BoneSwitch, Deformer, DeformerKind, IkConstraint, Inherit, Model,
+    RotationData, Skin,
 };
 
 use crate::Puppet;
@@ -115,6 +116,14 @@ pub(crate) fn remap_refs(model: &mut Model, map: impl Fn(u32) -> Option<u32>) {
             _ => false,
         }
     });
+    // a gone bone leaves its set; a switch left with under two sets goes
+    for sw in &mut model.bone_switches {
+        for set in &mut sw.sets {
+            set.bones = set.bones.iter().filter_map(|&b| map(b)).collect();
+        }
+        sw.sets.retain(|set| !set.bones.is_empty());
+    }
+    model.bone_switches.retain(|sw| sw.sets.len() >= 2);
 }
 
 fn is_bone(model: &Model, d: usize) -> bool {
@@ -150,7 +159,8 @@ fn dist(a: Pt, b: Pt) -> f32 {
 /// `parent` (None: the root), in `part`. It is placed after every other
 /// deformer, so it evaluates after its parent; its one keyform holds the
 /// origin and angle that put it there, and its length reaches the tip.
-/// Returns its index.
+/// A tip on the joint makes a pin: a bone of length 0, a point to weight
+/// to and move. Returns its index.
 pub fn create_bone(
     model: &mut Model,
     parent: Option<usize>,
@@ -159,9 +169,10 @@ pub fn create_bone(
     tip: (f32, f32),
     id: String,
 ) -> Option<usize> {
-    if parent.is_some_and(|p| model.deformers.get(p).is_none()) || dist(joint, tip) < 1e-6 {
+    if parent.is_some_and(|p| model.deformers.get(p).is_none()) {
         return None;
     }
+    let pin = dist(joint, tip) < 1e-6;
     let mut next = model.clone();
     let rest = edit::rest_puppet(&next);
     let (ox, oy) = edit::to_local(&rest, parent, joint);
@@ -197,6 +208,13 @@ pub fn create_bone(
     let unit = u.0.hypot(u.1);
     if unit < 1e-9 || !unit.is_finite() {
         return None;
+    }
+    if pin {
+        if let Some(DeformerKind::Bone(b)) = next.deformers.get_mut(bi).map(|d| &mut d.kind) {
+            b.length = 0.0;
+        }
+        *model = next;
+        return Some(bi);
     }
     let turn = (u.0 * d.1 - u.1 * d.0).atan2(u.0 * d.0 + u.1 * d.1).to_degrees();
     let length = d.0.hypot(d.1) / unit;
@@ -534,8 +552,27 @@ pub fn auto_weights(
         return Err(BindError::NotBone);
     }
     // distances are taken against the longest bone, so the falloff reads
-    // the same at any model size
-    let reach = segs.iter().map(|s| dist(s.1, s.2)).fold(0.0f32, f32::max).max(1e-6);
+    // the same at any model size; pins alone have no length, so the
+    // distance between them, or the mesh's size, stands in
+    let mut reach = segs.iter().map(|s| dist(s.1, s.2)).fold(0.0f32, f32::max);
+    if reach < 1e-6 {
+        for a in &segs {
+            for b in &segs {
+                reach = reach.max(dist(a.1, b.1) * 0.5);
+            }
+        }
+    }
+    if reach < 1e-6 {
+        let (lo, hi) = pts
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .fold(((f32::MAX, f32::MAX), (f32::MIN, f32::MIN)), |(lo, hi), &[x, y]| {
+                ((lo.0.min(x), lo.1.min(y)), (hi.0.max(x), hi.1.max(y)))
+            });
+        reach = if lo.0 <= hi.0 { dist(lo, hi) * 0.5 } else { 1.0 };
+    }
+    let reach = if reach.is_finite() { reach.max(1e-6) } else { 1.0 };
     let power = 1.0 + 7.0 * (1.0 - smoothness.clamp(0.0, 1.0));
     let pairs: Vec<Vec<(u32, f32)>> = pts
         .as_chunks::<2>()
@@ -985,39 +1022,46 @@ pub enum IkError {
     Order,
 }
 
-/// Add an IK constraint: `chain` is one bone, or two where one is the
-/// other's child (in either order), and `target` the bone it reaches for.
+/// `bones` put in chain order, root first, when each is the child of the
+/// one before in some order.
+fn as_chain(model: &Model, bones: &[usize]) -> Option<Vec<usize>> {
+    let parent = |d: usize| model.deformers.get(d).and_then(|x| x.parent_deformer);
+    let mut left: Vec<usize> = bones.to_vec();
+    // the root is the one whose parent is not among them
+    let at = left.iter().position(|&b| !bones.iter().any(|&o| parent(b) == Some(o as u32)))?;
+    let mut chain = vec![left.remove(at)];
+    while !left.is_empty() {
+        let last = *chain.last()?;
+        let at = left.iter().position(|&b| parent(b) == Some(last as u32))?;
+        chain.push(left.remove(at));
+    }
+    Some(chain)
+}
+
+/// Add an IK constraint: `chain` is the bones that bend, each the child of
+/// another of them (in any order), and `target` the bone they reach for.
 /// The target must evaluate first, so when it comes after the chain it and
 /// everything under it move ahead of the chain. Mix starts at 1 and the
-/// elbow bends counterclockwise. Returns the constraint's index.
+/// elbow of a two-bone chain bends counterclockwise. Returns the
+/// constraint's index.
 pub fn add_ik(model: &mut Model, chain: &[usize], target: usize) -> Result<usize, IkError> {
-    let (root, child) = match *chain {
-        [r] => (r, None),
-        [a, b] => {
-            let parent = |d: usize| model.deformers.get(d).and_then(|x| x.parent_deformer);
-            if parent(b) == Some(a as u32) {
-                (a, Some(b))
-            } else if parent(a) == Some(b as u32) {
-                (b, Some(a))
-            } else {
-                return Err(IkError::NotChain);
-            }
-        }
-        _ => return Err(IkError::ChainLength),
-    };
-    if !is_bone(model, root) || child.is_some_and(|c| !is_bone(model, c)) || !is_bone(model, target)
-    {
+    if chain.is_empty() {
+        return Err(IkError::ChainLength);
+    }
+    let mut chain = as_chain(model, chain).ok_or(IkError::NotChain)?;
+    if chain.iter().any(|&b| !is_bone(model, b)) || !is_bone(model, target) {
         return Err(IkError::NotBone);
     }
+    let root = chain.first().copied().ok_or(IkError::ChainLength)?;
     if edit::deformer_under(model, target, root) {
         return Err(IkError::TargetInChain);
     }
     let taken = |d: usize| model.ik.iter().any(|c| c.bones.contains(&(d as u32)));
-    if taken(root) || child.is_some_and(taken) {
+    if chain.iter().any(|&b| taken(b)) {
         return Err(IkError::Taken);
     }
     let mut next = model.clone();
-    let (mut root, mut child, mut target) = (root, child, target);
+    let (mut root, mut target) = (root, target);
     if target > root {
         // the target and what is under it go just before the chain
         let n = next.deformers.len();
@@ -1035,7 +1079,10 @@ pub fn add_ik(model: &mut Model, chain: &[usize], target: usize) -> Result<usize
         edit::put_in_order(&mut next, &order, &new_of);
         let again = edit::sort_parents_first(&mut next);
         let at = |d: usize| new_of.get(d).and_then(|&k| again.get(k)).copied().unwrap_or(d);
-        (root, child, target) = (at(root), child.map(at), at(target));
+        (root, target) = (at(root), at(target));
+        for b in &mut chain {
+            *b = at(*b);
+        }
         if target > root {
             return Err(IkError::Order);
         }
@@ -1048,8 +1095,7 @@ pub fn add_ik(model: &mut Model, chain: &[usize], target: usize) -> Result<usize
         }
         n += 1;
     };
-    let mut bones = vec![root as u32];
-    bones.extend(child.map(|c| c as u32));
+    let bones: Vec<u32> = chain.iter().map(|&b| b as u32).collect();
     next.ik.push(IkConstraint {
         id,
         bones,
@@ -1122,6 +1168,228 @@ pub fn delete_ik_key(model: &mut Model, ik: usize, param: usize, value: f32) -> 
     let mut channels =
         [Channel::F32 { elems: 1, data: mix }, Channel::Bool { data: bend_positive }];
     edit::delete_key_from(binding, &mut channels, param, value)
+}
+
+/// The chain Auto IK bends when `end` is dragged by its tip: `end` and the
+/// bones above it, root first, up to `most` bones (0: no limit), stopping
+/// at a bone flagged as a chain root (it is in the chain) or below a
+/// parent that is not a bone.
+pub fn auto_ik_chain(model: &Model, end: usize, most: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut at = Some(end);
+    while let Some(b) = at {
+        let Some(DeformerKind::Bone(data)) = model.deformers.get(b).map(|d| &d.kind) else {
+            break;
+        };
+        if chain.contains(&b) || chain.len() > model.deformers.len() {
+            break;
+        }
+        chain.push(b);
+        if data.chain_root || (most > 0 && chain.len() >= most) {
+            break;
+        }
+        at = model.deformers.get(b).and_then(|d| d.parent_deformer).map(|p| p as usize);
+    }
+    chain.reverse();
+    chain
+}
+
+/// Auto IK's edit: each bone of `chain` turns by its `turns` (degrees) in
+/// the keyform the parameters sit on, as a turn drag does, and the meshes
+/// weighted to them bend and stay bent. Gives whether anything changed and
+/// the bones left alone because their parameters sit between keys.
+pub fn turn_chain(
+    model: &mut Model,
+    chain: &[usize],
+    turns: &[f32],
+    values: &[f32],
+) -> (bool, Vec<usize>) {
+    let mut changed = false;
+    let mut skipped = Vec::new();
+    if let Some(&root) = chain.first() {
+        changed |= pin_binds(model, root);
+    }
+    for (&b, &t) in chain.iter().zip(turns) {
+        if !t.is_finite() || t.abs() < 1e-6 {
+            continue;
+        }
+        match crate::keyform::keyform_at(model, edit::Target::Deformer(b), values) {
+            Some(k) => changed |= edit::rotate_rotation_at(model, b, k, t),
+            None => skipped.push(b),
+        }
+    }
+    (changed, skipped)
+}
+
+/// Flag a bone as where Auto IK chains stop.
+pub fn set_chain_root(model: &mut Model, bone: usize, on: bool) -> bool {
+    match model.deformers.get_mut(bone).map(|d| &mut d.kind) {
+        Some(DeformerKind::Bone(b)) if b.chain_root != on => {
+            b.chain_root = on;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The IK constraint whose chain ends at `bone`.
+pub fn ik_ending_at(model: &Model, bone: usize) -> Option<usize> {
+    model.ik.iter().position(|c| c.bones.last() == Some(&(bone as u32)))
+}
+
+/// The Inspector's target for `bone`: an IK constraint from `bone` up its
+/// chain (as Auto IK takes it, `most` bones, 0 for up to a chain root)
+/// reaching for `target`, made or remade; its keys, mix and bend stay. None
+/// takes the constraint off. Returns the constraint's index.
+pub fn set_ik_target(
+    model: &mut Model,
+    bone: usize,
+    target: Option<usize>,
+    most: usize,
+) -> Result<Option<usize>, IkError> {
+    let mut next = model.clone();
+    let old = ik_ending_at(&next, bone).map(|i| next.ik.remove(i));
+    let Some(target) = target else {
+        if old.is_none() {
+            return Ok(None);
+        }
+        *model = next;
+        return Ok(None);
+    };
+    let mut chain = auto_ik_chain(&next, bone, most);
+    // a bone in another chain, or the target and what holds it, stays out
+    chain.retain(|&b| !next.ik.iter().any(|c| c.bones.contains(&(b as u32))));
+    if let Some(at) = chain.iter().position(|&b| edit::deformer_under(&next, target, b)) {
+        chain.drain(..=at);
+    }
+    if chain.last() != Some(&bone) {
+        return Err(if chain.is_empty() { IkError::TargetInChain } else { IkError::Taken });
+    }
+    // what is left must still run unbroken down to the bone
+    let parent = |d: usize| next.deformers.get(d).and_then(|x| x.parent_deformer);
+    while chain.len() > 1
+        && !chain.windows(2).all(|w| matches!(*w, [a, b] if parent(b) == Some(a as u32)))
+    {
+        chain.remove(0);
+    }
+    let ci = add_ik(&mut next, &chain, target)?;
+    if let (Some(old), Some(c)) = (old, next.ik.get_mut(ci)) {
+        c.id = old.id;
+        c.binding = old.binding;
+        c.mix = old.mix;
+        c.bend_positive = old.bend_positive;
+    }
+    *model = next;
+    Ok(Some(ci))
+}
+
+/// Why a bone switch can't be made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchError {
+    /// Fewer than two sets.
+    TooFew,
+    NotBone,
+    /// The sets' top bones don't share one parent.
+    NotSiblings,
+    /// A bone is in a switch already.
+    Taken,
+}
+
+/// The bones of `top`'s set: `top` and every bone under it, in deformer
+/// order (parents first), so sets drawn the same way correspond bone for
+/// bone.
+pub fn set_bones(model: &Model, top: usize) -> Vec<usize> {
+    (0..model.deformers.len())
+        .filter(|&d| is_bone(model, d) && edit::deformer_under(model, d, top))
+        .collect()
+}
+
+/// Make a bone switch (vitruvian bones) of the sets under the top bones
+/// `tops`, which share one parent: a new parameter, 0 to sets - 1, picks
+/// the set. Returns the switch's index.
+pub fn add_bone_switch(model: &mut Model, tops: &[usize]) -> Result<usize, SwitchError> {
+    let mut tops: Vec<usize> = tops.to_vec();
+    tops.dedup();
+    if tops.len() < 2 {
+        return Err(SwitchError::TooFew);
+    }
+    if tops.iter().any(|&t| !is_bone(model, t)) {
+        return Err(SwitchError::NotBone);
+    }
+    let parent = |d: usize| model.deformers.get(d).and_then(|x| x.parent_deformer);
+    let shared = tops.first().and_then(|&t| parent(t));
+    if tops.iter().any(|&t| parent(t) != shared) {
+        return Err(SwitchError::NotSiblings);
+    }
+    let sets: Vec<Vec<usize>> = tops.iter().map(|&t| set_bones(model, t)).collect();
+    let in_switch = |b: usize| {
+        model.bone_switches.iter().any(|sw| sw.sets.iter().any(|s| s.bones.contains(&(b as u32))))
+    };
+    if sets.iter().flatten().any(|&b| in_switch(b)) {
+        return Err(SwitchError::Taken);
+    }
+    let mut next = model.clone();
+    let mut n = next.bone_switches.len();
+    let id = loop {
+        let id = format!("BoneSwitch{n}");
+        if !next.bone_switches.iter().any(|w| w.id == id)
+            && !next.parameters.iter().any(|p| p.id == id)
+        {
+            break id;
+        }
+        n += 1;
+    };
+    let last = (tops.len() - 1) as f32;
+    let param =
+        edit::create_parameter(&mut next, id.clone(), 0.0, 0.0, last).ok_or(SwitchError::TooFew)?;
+    next.bone_switches.push(BoneSwitch {
+        id,
+        parameter: param as u32,
+        sets: tops
+            .iter()
+            .zip(&sets)
+            .map(|(&t, bones)| BoneSet {
+                name: next.deformers.get(t).map(|d| d.id.clone()).unwrap_or_default(),
+                bones: bones.iter().map(|&b| b as u32).collect(),
+            })
+            .collect(),
+    });
+    *model = next;
+    Ok(model.bone_switches.len() - 1)
+}
+
+/// Take a bone switch off; its parameter stays.
+pub fn delete_bone_switch(model: &mut Model, switch: usize) -> bool {
+    if switch < model.bone_switches.len() {
+        model.bone_switches.remove(switch);
+        true
+    } else {
+        false
+    }
+}
+
+/// The bone switch `bone` is in, and its set there.
+pub fn switch_of(model: &Model, bone: usize) -> Option<(usize, usize)> {
+    model.bone_switches.iter().enumerate().find_map(|(w, sw)| {
+        sw.sets.iter().position(|s| s.bones.contains(&(bone as u32))).map(|set| (w, set))
+    })
+}
+
+/// The bones of every set no switch has on at `values`, which the canvas
+/// hides.
+pub fn switched_off(model: &Model, values: &[f32]) -> Vec<usize> {
+    let mut out = Vec::new();
+    for sw in &model.bone_switches {
+        let p = sw.parameter as usize;
+        let v = values.get(p).copied().or_else(|| model.parameters.get(p).map(|x| x.default));
+        let on = sw.active(v.unwrap_or(0.0));
+        for (i, set) in sw.sets.iter().enumerate() {
+            if i != on {
+                out.extend(set.bones.iter().map(|&b| b as usize));
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1650,5 +1918,142 @@ mod tests {
         assert!(set_bone_length(&mut m, 0, 3.0));
         assert!(set_bone_inherit(&mut m, 0, Inherit::NoScale));
         assert!(!set_bone_inherit(&mut m, 0, Inherit::NoScale));
+    }
+
+    /// Three bones straight along the y axis from the origin, each 1 long,
+    /// and a target bone placed before them.
+    fn arm() -> Model {
+        model(
+            vec![
+                bone("T", None, (1.5, 1.5), 0.5),
+                bone("A", None, (0.0, 0.0), 1.0),
+                bone("B", Some(1), (0.0, 1.0), 1.0),
+                bone("C", Some(2), (0.0, 1.0), 1.0),
+            ],
+            vec![mesh(None, QUAD.to_vec())],
+        )
+    }
+
+    fn affine(m: [f32; 6]) -> crate::deform::Affine {
+        let [m00, m01, m10, m11, tx, ty] = m;
+        crate::deform::Affine { m00, m01, m10, m11, tx, ty }
+    }
+
+    #[test]
+    fn auto_ik_bends_the_chain_up_to_its_root_so_the_tip_follows() {
+        let mut m = arm();
+        assert_eq!(auto_ik_chain(&m, 3, 0), vec![1, 2, 3]);
+        assert_eq!(auto_ik_chain(&m, 3, 2), vec![2, 3]);
+        assert!(set_chain_root(&mut m, 2, true));
+        assert_eq!(auto_ik_chain(&m, 3, 0), vec![2, 3]);
+        assert!(set_chain_root(&mut m, 2, false));
+        let values = vec![0.0];
+        let goal = (1.2, 1.8);
+        let turns = posed(&m, &values).reach(&[1, 2, 3], goal).unwrap();
+        // a chain that is not parent to child is refused
+        assert!(posed(&m, &values).reach(&[1, 3], goal).is_none());
+        let (changed, skipped) = turn_chain(&mut m, &[1, 2, 3], &turns, &values);
+        assert!(changed && skipped.is_empty());
+        let tip = bone_ends(&posed(&m, &values), 3).unwrap().1;
+        assert!(dist(tip, goal) < 1e-3, "{tip:?}");
+    }
+
+    #[test]
+    fn a_target_on_a_bone_makes_ik_up_its_chain_and_keeps_its_settings() {
+        let mut m = arm();
+        let ci = set_ik_target(&mut m, 3, Some(0), 0).unwrap().unwrap();
+        assert_eq!(m.ik[ci].bones, vec![1, 2, 3]);
+        assert_eq!(crate::ik::plans(&m).len(), 1);
+        // the runtime reaches the target with the whole chain
+        let p = posed(&m, &[0.0]);
+        let tip = bone_ends(&p, 3).unwrap().1;
+        assert!(dist(tip, (1.5, 1.5)) < 1e-3, "{tip:?}");
+        assert!(set_ik_mix(&mut m, ci, 0, 0.5));
+        // a shorter chain, the mix kept
+        let ci = set_ik_target(&mut m, 3, Some(0), 2).unwrap().unwrap();
+        assert_eq!(m.ik[ci].bones, vec![2, 3]);
+        assert_eq!(m.ik[ci].mix, vec![0.5]);
+        assert_eq!(m.ik.len(), 1);
+        assert_eq!(set_ik_target(&mut m, 3, None, 0), Ok(None));
+        assert!(m.ik.is_empty());
+        // Add IK takes a long chain picked in any order
+        let ci = add_ik(&mut m, &[3, 1, 2], 0).unwrap();
+        assert_eq!(m.ik[ci].bones, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn a_pin_is_a_bone_of_no_length_that_weights_moves_and_bakes() {
+        let mut m = model(Vec::new(), vec![mesh(None, QUAD.to_vec())]);
+        let a = create_bone(&mut m, None, None, (0.0, 0.5), (0.0, 0.5), "Pin0".into()).unwrap();
+        let b = create_bone(&mut m, None, None, (0.0, 2.5), (0.0, 2.5), "Pin1".into()).unwrap();
+        let DeformerKind::Bone(pin) = &m.deformers[b].kind else { panic!("bone") };
+        assert_eq!(pin.length, 0.0);
+        let values = vec![0.0];
+        auto_weights(&mut m, 0, &[a, b], 0.5, &values).unwrap();
+        for s in sums(&m, 0) {
+            assert!((s - 1.0).abs() < 1e-4, "{s}");
+        }
+        let near_a = vertex_weights(&m, 0, a as u32);
+        assert!(near_a.iter().all(|w| w.is_finite()));
+        assert!(near_a[0] > near_a[3]);
+        let before = posed(&m, &values).mesh_drawn_positions(0).unwrap();
+        let (changed, _) = move_bones(&mut m, &[b], &values, BonesMove::Joints(&[(b, 0.5, 0.0)]));
+        assert!(changed);
+        let after = posed(&m, &values).mesh_drawn_positions(0).unwrap();
+        // the point by the moved pin goes most of its way, the far one little
+        assert!(after[6] - before[6] > 0.25 && after[0] - before[0] < 0.25, "{after:?}");
+        assert!(after.iter().all(|v| v.is_finite()));
+        // and pins bake like any bone, nothing divided by their length
+        let (out, report) = crate::bake::bake_bones(&m).unwrap();
+        assert!(report.at_keys < 1e-4, "{report:?}");
+        assert!(out.deformers.iter().all(|d| !d.kind.is_bone()));
+        // a pin as a whole IK chain is safe
+        let turns = posed(&m, &values).reach(&[a], (0.3, 0.6)).unwrap();
+        assert!(turns.iter().all(|t| t.is_finite()));
+    }
+
+    #[test]
+    fn a_bone_switch_swaps_sets_and_follows_deletes() {
+        let mut m = model(
+            vec![
+                bone("S", None, (0.0, 0.0), 1.0),
+                bone("A1", Some(0), (0.0, 1.0), 2.0),
+                bone("B1", Some(0), (0.0, 1.0), 2.0),
+            ],
+            vec![mesh(None, QUAD.to_vec())],
+        );
+        if let DeformerKind::Bone(b) = &mut m.deformers[2].kind {
+            b.rotation.angles = vec![90.0];
+        }
+        assert_eq!(add_bone_switch(&mut m, &[1]), Err(SwitchError::TooFew));
+        assert_eq!(add_bone_switch(&mut m, &[0, 1]), Err(SwitchError::NotSiblings));
+        auto_weights(&mut m, 0, &[1], 0.0, &[0.0]).unwrap();
+        let w = add_bone_switch(&mut m, &[1, 2]).unwrap();
+        assert_eq!(add_bone_switch(&mut m, &[1, 2]), Err(SwitchError::Taken));
+        let param = m.bone_switches[w].parameter as usize;
+        assert_eq!(m.parameters[param].max, 1.0);
+        let mut values = vec![0.0; m.parameters.len()];
+        assert_eq!(switched_off(&m, &values), vec![2]);
+        let rest = posed(&m, &values);
+        let drawn = rest.mesh_drawn_positions(0).unwrap();
+        for (a, b) in drawn.iter().zip(QUAD) {
+            assert!((a - b).abs() < 1e-5);
+        }
+        let a1 = affine(rest.bone_chain(1, None).unwrap());
+        values[param] = 1.0;
+        assert_eq!(switched_off(&m, &values), vec![1]);
+        let on = posed(&m, &values);
+        let b1 = affine(on.bone_chain(2, None).unwrap());
+        let moved = b1.after(&a1.inverse().unwrap());
+        let drawn = on.mesh_drawn_positions(0).unwrap();
+        for (q, p) in drawn.chunks(2).zip(QUAD.chunks(2)) {
+            let want = moved.apply(p[0], p[1]);
+            assert!((q[0] - want.0).abs() < 1e-4 && (q[1] - want.1).abs() < 1e-4, "{q:?}");
+        }
+        // the switch's parameter can't go while the switch uses it
+        assert!(!edit::delete_parameter(&mut m, param));
+        // a set's last bone gone, one set is left: no switch
+        assert!(edit::delete_deformer(&mut m, 2));
+        assert!(m.bone_switches.is_empty());
     }
 }

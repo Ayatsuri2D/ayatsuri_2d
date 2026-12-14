@@ -30,6 +30,26 @@ pub(crate) struct Skinning {
     pub slot_joints: Vec<Vec<u32>>,
     /// Per mesh: the bones it reads, so the cache redoes it when one moves.
     pub mesh_bones: Vec<Vec<u32>>,
+    /// Per joint whose bone is in a bone switch: the switch, and per set
+    /// the chain (into `path`) of the bone's counterpart there, None where
+    /// the bone reads itself.
+    pub swap: Vec<Option<Swap>>,
+    /// Per mesh: the bone switches it reads.
+    pub mesh_switches: Vec<Vec<usize>>,
+    /// Per bone switch: the set active this frame, and whether that
+    /// changed since the last.
+    pub active: Vec<(usize, bool)>,
+}
+
+/// A joint's bone switch and, per set, the span (into `path`) of the
+/// chain it reads there; None reads its own.
+pub(crate) type Swap = (usize, Vec<Option<(usize, usize)>>);
+
+/// The switch and place in its set of each bone in a bone switch.
+fn switch_slot(model: &Model, bone: u32) -> Option<(usize, usize)> {
+    model.bone_switches.iter().enumerate().find_map(|(si, sw)| {
+        sw.sets.iter().find_map(|set| set.bones.iter().position(|&b| b == bone).map(|k| (si, k)))
+    })
 }
 
 /// A chain of rotation deformers and bones, outermost first, each in the
@@ -113,6 +133,7 @@ impl Skinning {
                 }
                 let mut slots = Vec::with_capacity(skin.bones.len());
                 let mut bones: Vec<u32> = Vec::new();
+                let mut switches: Vec<usize> = Vec::new();
                 for (&b, &w) in skin.bones.iter().zip(&skin.weights) {
                     if !w.is_finite() {
                         return None;
@@ -140,6 +161,24 @@ impl Skinning {
                             s.path.extend_from_slice(&path);
                             s.rest_inv.push(rest_inv);
                             s.now.push(Affine::IDENTITY);
+                            // in a bone switch: each set's counterpart,
+                            // read from the same bind
+                            let swap = switch_slot(model, b).and_then(|(si, k)| {
+                                let sw = model.bone_switches.get(si)?;
+                                let alts = sw
+                                    .sets
+                                    .iter()
+                                    .map(|set| {
+                                        let c = set.bones.get(k).copied().filter(|&c| c != b)?;
+                                        let path = path_to(model, c, m.parent_deformer)?;
+                                        let span = (s.path.len(), path.len());
+                                        s.path.extend_from_slice(&path);
+                                        Some(span)
+                                    })
+                                    .collect();
+                                Some((si, alts))
+                            });
+                            s.swap.push(swap);
                             keys.len() - 1
                         }
                     };
@@ -147,13 +186,28 @@ impl Skinning {
                     if !bones.contains(&b) {
                         bones.push(b);
                     }
+                    // the counterparts move it too, when their set is on
+                    if let Some(Some((si, alts))) = s.swap.get(j) {
+                        if !switches.contains(si) {
+                            switches.push(*si);
+                        }
+                        for &(off, len) in alts.iter().flatten() {
+                            if let Some(&c) = s.path.get(off + len - 1)
+                                && !bones.contains(&c)
+                            {
+                                bones.push(c);
+                            }
+                        }
+                    }
                 }
-                Some((slots, bones))
+                Some((slots, bones, switches))
             })();
-            let (slots, bones) = made.unwrap_or_default();
+            let (slots, bones, switches) = made.unwrap_or_default();
             s.slot_joints.push(slots);
             s.mesh_bones.push(bones);
+            s.mesh_switches.push(switches);
         }
+        s.active = vec![(0, true); model.bone_switches.len()];
         s
     }
 }

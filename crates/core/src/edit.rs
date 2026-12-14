@@ -4130,6 +4130,8 @@ pub fn delete_parameter(model: &mut Model, param: usize) -> bool {
         || model.deformers.iter().any(|d| uses(&d.binding) || shaped(&d.blend_shapes))
         || model.art_meshes.iter().any(|m| uses(&m.binding) || shaped(&m.blend_shapes))
         || model.glues.iter().any(|g| uses(&g.binding) || shaped(&g.blend_shapes))
+        || model.ik.iter().any(|c| uses(&c.binding))
+        || model.bone_switches.iter().any(|w| w.parameter == p32)
         || model.physics.as_ref().is_some_and(|rig| {
             rig.groups.iter().any(|g| {
                 g.inputs.iter().any(|i| i.param == id) || g.outputs.iter().any(|o| o.param == id)
@@ -4179,6 +4181,14 @@ pub fn delete_parameter(model: &mut Model, param: usize) -> bool {
     }
     for g in &mut model.glues {
         shift(&mut g.binding);
+    }
+    for c in &mut model.ik {
+        shift(&mut c.binding);
+    }
+    for w in &mut model.bone_switches {
+        if w.parameter > p32 {
+            w.parameter -= 1;
+        }
     }
     true
 }
@@ -4861,6 +4871,7 @@ mod tests {
             original_shapes: Vec::new(),
             clip_groups: Vec::new(),
             ik: Vec::new(),
+            bone_switches: Vec::new(),
         }
     }
 
