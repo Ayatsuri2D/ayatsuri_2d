@@ -17,6 +17,7 @@ use std::sync::RwLock;
 /// The languages built into the app: code, own name, file.
 const BUILT_IN: &[(&str, &str, &str)] = &[
     ("af", "Afrikaans", include_str!("../../../assets/i18n/af.json")),
+    ("id", "Bahasa Indonesia", include_str!("../../../assets/i18n/id.json")),
     ("nl", "Nederlands", include_str!("../../../assets/i18n/nl.json")),
     ("ja", "日本語", include_str!("../../../assets/i18n/ja.json")),
     ("ko", "한국어", include_str!("../../../assets/i18n/ko.json")),
@@ -93,7 +94,11 @@ pub fn system_language() -> String {
                 return "zh-CN".into();
             }
         }
-        let base = lower.split('-').next().unwrap_or_default().to_string();
+        let mut base = lower.split('-').next().unwrap_or_default().to_string();
+        // some systems still report Indonesian by its old code
+        if base == "in" {
+            base = "id".into();
+        }
         if let Some(l) = have.iter().find(|l| l.code.to_ascii_lowercase() == base) {
             return l.code.clone();
         }

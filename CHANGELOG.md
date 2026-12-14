@@ -2,6 +2,10 @@
 
 ## Unreleased
 ### Added
+
+- **Indonesian.** The interface is now also in Bahasa Indonesia
+  (Settings > General > Language; a system set to Indonesian picks it).
+  Translated with tools, so corrections are welcome.
 - **Parameter controllers.** In the Animation workspace the new Parameter
   Controller tool puts handles on the model that move many parameters at
   once: click for a single-point controller on the frontmost art mesh,

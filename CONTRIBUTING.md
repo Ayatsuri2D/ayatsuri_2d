@@ -44,8 +44,8 @@ most useful things you can do.
 
 ## Translations
 
-The interface is translated into Afrikaans, Dutch, Japanese, Korean and
-Simplified Chinese, mostly with tools, so corrections are very welcome.
+The interface is translated into Afrikaans, Dutch, Indonesian, Japanese,
+Korean and Simplified Chinese, mostly with tools, so corrections are very welcome.
 Each language is one JSON file in [`assets/i18n`](assets/i18n): the key is
 the English text, the value the translation. Fix a line and open a pull
 request. To try a change without building, put a file with the same name

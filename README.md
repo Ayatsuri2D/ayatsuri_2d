@@ -232,8 +232,8 @@ See the [changelog](CHANGELOG.md) for what each release added.
 
 ### Languages
 
-The interface is in English, Afrikaans, Dutch, Japanese, Korean and
-Simplified Chinese (Settings > General > Language; it follows your system by default). The
+The interface is in English, Afrikaans, Dutch, Indonesian, Japanese,
+Korean and Simplified Chinese (Settings > General > Language; it follows your system by default). The
 translations were made with tools (AI and machine translation such as Google
 Translate), so expect some odd wording. Corrections are very welcome: each
 language is one JSON file in [`assets/i18n`](assets/i18n), and a file with the
