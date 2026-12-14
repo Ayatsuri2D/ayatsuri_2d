@@ -206,6 +206,7 @@ mod tests {
                 shears_x: vec![10.0],
                 shears_y: vec![-5.0],
                 inherit: crate::model::Inherit::NoScale,
+                chain_root: true,
             }),
             multiply: Vec::new(),
             screen: Vec::new(),
@@ -252,6 +253,14 @@ mod tests {
             mix: vec![0.75],
             bend_positive: vec![false],
         });
+        model.bone_switches.push(crate::model::BoneSwitch {
+            id: "Arm".into(),
+            parameter: 0,
+            sets: vec![
+                crate::model::BoneSet { name: "Straight".into(), bones: vec![0] },
+                crate::model::BoneSet { name: "Bent".into(), bones: vec![3] },
+            ],
+        });
         AomPayload { model, ..AomPayload::default() }
     }
 
@@ -263,6 +272,8 @@ mod tests {
         let DeformerKind::Bone(b) = &back.model.deformers[0].kind else { panic!("bone") };
         assert_eq!(b.length, 2.5);
         assert_eq!(b.inherit, crate::model::Inherit::NoScale);
+        assert!(b.chain_root);
+        assert_eq!(back.model.bone_switches, with.model.bone_switches);
         let ik = &back.model.ik[0];
         assert_eq!((ik.id.as_str(), ik.bones.as_slice(), ik.target), ("Reach", &[0u32][..], 0));
         assert_eq!((ik.mix.clone(), ik.bend_positive.clone()), (vec![0.75], vec![false]));

@@ -3,6 +3,35 @@
 ## Unreleased
 ### Added
 
+- **Bone workflows** (Settings > Experimental > Bones):
+  - **Auto IK.** Tick Auto IK in Tool Details (Bone tool) and drag a
+    bone by its tip with the arrow: the bones above it bend so the tip
+    follows the pointer (a hand pulls the elbow and shoulder along), in
+    the keyform the parameters sit on, as one undo step. The chain goes up
+    to a bone marked Chain root in the Inspector, or as many bones as
+    Chain length says. Ctrl still turns the bone alone.
+  - **IK over any number of bones.** Add IK now takes a chain of three
+    bones or more too, bent from its keyed pose until its last bone's tip
+    reaches the target. A bone's new Target in the Inspector makes (or
+    remakes) the IK from that bone up its chain in one pick, so a foot
+    stays planted through a squat or a walk cycle; its keys, mix and bend
+    stay when the target changes. One and two bone IK work as before.
+  - **Pins.** A click with the Bone tool where there is no bone makes a
+    pin there: a bone of no length, drawn as a dot in a ring, under the
+    selected bone. Auto weights leans each point on a pin by its distance
+    to it, and dragging a pin moves it (keyed like a bone's move), so a
+    cheek or a cloth fold can be pushed around by a point.
+  - **Bone switches** (vitruvian bones): several sets of bones for one
+    limb, a straight arm and a bent one, under one parent. Pick the first
+    bone of each set and Make switch: a new parameter picks the set,
+    stepped, so it can be keyed, and Tool Details or the Inspector shows a
+    button per set. Art weighted to one set follows the same bones of the
+    set that is on, from the pose it was bound in; the sets that are off
+    are hidden on the canvas.
+  All of them export to moc3 and cmo3: long IK chains as solved turns
+  like short ones, pins as any bone, and a bone switch as keyforms of its
+  weighted meshes on the switch parameter, with the step kept close.
+
 - **Indonesian.** The interface is now also in Bahasa Indonesia
   (Settings > General > Language; a system set to Indonesian picks it).
   Translated with tools, so corrections are welcome.

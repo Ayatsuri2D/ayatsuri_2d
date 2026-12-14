@@ -99,8 +99,7 @@ pub struct Puppet {
     /// Bones resolved (rotation deformers leave theirs default).
     bone_world: Vec<deform::Resolved>,
     /// The IK constraints that check out, and per rotation deformer or
-    /// bone the turn (degrees) an IK chain's root gave its child this
-    /// frame.
+    /// bone the turn (degrees) an IK chain's root gave it this frame.
     ik: Vec<ik::Plan>,
     ik_turn: Vec<f32>,
     /// Scratch for solving IK, sized at load.
@@ -228,6 +227,11 @@ struct IkScratch {
     corners: Vec<blend::Corner>,
     shape_corners: Vec<blend::Corner>,
     base: Vec<f32>,
+    /// A long chain's own states, the turns solved (degrees, each chain
+    /// bone's) and its joints while solving.
+    owns: Vec<deform::Bone>,
+    turns: Vec<f32>,
+    joints: Vec<(Vec2, f32)>,
 }
 
 #[derive(Default)]
@@ -360,7 +364,7 @@ impl Puppet {
         let ik = ik::plans(&model);
         let mut def_ik = vec![false; n_defs];
         for p in &ik {
-            for d in [Some(p.root), p.child].into_iter().flatten() {
+            for &d in &p.chain {
                 if let Some(f) = def_ik.get_mut(d) {
                     *f = true;
                 }
@@ -438,6 +442,9 @@ impl Puppet {
                 corners: Vec::with_capacity(max_corners),
                 shape_corners: Vec::with_capacity(max_corners),
                 base: vec![0.0; 1],
+                owns: Vec::new(),
+                turns: Vec::new(),
+                joints: Vec::new(),
             },
             skinning: bones::Skinning::default(),
             mesh_pos: vec![0.0; pos_total],
@@ -1111,18 +1118,37 @@ impl Puppet {
 
     /// Whether a bone a mesh is weighted to changed this frame.
     fn skin_moved(&self, mi: usize) -> bool {
-        self.skinning.mesh_bones.get(mi).is_some_and(|bones| {
+        let sk = &self.skinning;
+        sk.mesh_bones.get(mi).is_some_and(|bones| {
             bones.iter().any(|&b| self.cache.def_moved.get(b as usize).copied().unwrap_or(true))
-        })
+        }) || sk
+            .mesh_switches
+            .get(mi)
+            .is_some_and(|list| list.iter().any(|&w| sk.active.get(w).is_none_or(|a| a.1)))
     }
 
     /// Every joint's map from rest to now, from this frame's local bone
     /// states. A joint with a hidden or out-of-range link stays at rest.
     fn update_joints(&mut self) {
+        // each bone switch's set from its parameter, stepped
+        for (w, sw) in self.model.bone_switches.iter().enumerate() {
+            let v = self.values.get(sw.parameter as usize).copied().unwrap_or(0.0);
+            let set = sw.active(v);
+            if let Some(a) = self.skinning.active.get_mut(w) {
+                *a = (set, a.0 != set || !self.cache.valid);
+            }
+        }
         let mut now = core::mem::take(&mut self.skinning.now);
         let sk = &self.skinning;
         for (j, slot) in now.iter_mut().enumerate() {
-            let Some(&(off, len)) = sk.span.get(j) else { break };
+            let Some(&(mut off, mut len)) = sk.span.get(j) else { break };
+            // a bone in a bone switch reads its counterpart in the set on
+            if let Some(Some((w, alts))) = sk.swap.get(j)
+                && let Some(&(set, _)) = sk.active.get(*w)
+                && let Some(Some(alt)) = alts.get(set)
+            {
+                (off, len) = *alt;
+            }
             let path = sk.path.get(off..off.saturating_add(len)).unwrap_or(&[]);
             let resolved = bones::chain(&self.model, path, |di| self.bone_state(di));
             *slot = match (resolved, sk.rest_inv.get(j)) {
@@ -1316,21 +1342,27 @@ impl Puppet {
                         &mut self.shape_corners,
                         &mut self.base_scratch,
                     );
-                    // an IK chain: the child takes the turn its root gave
-                    // it, the root solves for itself and its child
+                    // an IK chain: the bones below the root take the turn
+                    // their root gave them, the root solves for them all
                     let given = self.ik_turn.get(local).copied().unwrap_or(0.0);
                     if given != 0.0 {
                         own.angle += given;
                     }
-                    if let Some(plan) = self.ik.iter().find(|p| p.root == di).copied() {
-                        let child = plan.child.and_then(|c| self.def_local.get(c)).copied();
-                        let turns = self.solve_ik(&plan, &own, &mut ik_scratch);
-                        let (root_turn, child_turn) = turns.unwrap_or((0.0, 0.0));
+                    if let Some(pi) = self.ik.iter().position(|p| p.root == di) {
+                        if self.solve_ik(pi, &own, &mut ik_scratch).is_none() {
+                            ik_scratch.turns.clear();
+                        }
+                        let turns = &ik_scratch.turns;
+                        let root_turn = turns.first().copied().unwrap_or(0.0);
                         if root_turn != 0.0 {
                             own.angle += root_turn;
                         }
-                        if let Some(t) = child.and_then(|c| self.ik_turn.get_mut(c as usize)) {
-                            *t = child_turn;
+                        let chain = self.ik.get(pi).map(|p| p.chain.as_slice()).unwrap_or(&[]);
+                        for (k, &b) in chain.iter().enumerate().skip(1) {
+                            let Some(&l) = self.def_local.get(b) else { continue };
+                            if let Some(t) = self.ik_turn.get_mut(l as usize) {
+                                *t = turns.get(k).copied().unwrap_or(0.0);
+                            }
                         }
                     }
                     if let Some(slot) = self.bone_local.get_mut(local) {
@@ -1402,17 +1434,27 @@ impl Puppet {
         self.ik_scratch = ik_scratch;
     }
 
-    /// Solve an IK chain whose root is about to resolve with its own state
-    /// `own`: the turns (degrees, local) its root and its child take, the
-    /// constraint's mix applied. The chain is solved where it is drawn and
-    /// each turn brought back into its bone's parent frame (a frame that
-    /// reflects turns the other way). None leaves the chain as keyed.
-    fn solve_ik(
-        &self,
-        plan: &ik::Plan,
-        own: &deform::Bone,
-        sc: &mut IkScratch,
-    ) -> Option<(f32, f32)> {
+    /// Solve IK plan `pi`, whose root is about to resolve with its own
+    /// state `own`: the turns (degrees, local) each bone of the chain takes,
+    /// root first, into `sc.turns`, the constraint's mix applied. The chain
+    /// is solved where it is drawn and each turn brought back into its
+    /// bone's parent frame (a frame that reflects turns the other way).
+    /// None leaves the chain as keyed.
+    fn solve_ik(&self, pi: usize, own: &deform::Bone, sc: &mut IkScratch) -> Option<()> {
+        let plan = self.ik.get(pi)?;
+        let (target, mix, bend) = self.ik_aim(plan, sc)?;
+        if plan.chain.len() >= 3 {
+            return self.solve_long_ik(plan, own, target, mix, sc);
+        }
+        let (root_turn, child_turn) = self.solve_short_ik(plan, own, target, mix, bend, sc)?;
+        sc.turns.clear();
+        sc.turns.extend_from_slice(&[root_turn, child_turn]);
+        Some(())
+    }
+
+    /// Where plan's target sits, the constraint's mix and bend there; None
+    /// when it is out of range, off or mixed to nothing.
+    fn ik_aim(&self, plan: &ik::Plan, sc: &mut IkScratch) -> Option<(Vec2, f32, bool)> {
         let c = self.model.ik.get(plan.constraint)?;
         let values = &self.values;
         let eps = &self.eps;
@@ -1436,6 +1478,129 @@ impl Puppet {
             let m = self.bone_world.get(local)?.map;
             v2(m.tx, m.ty)
         };
+        Some((target, mix, bend))
+    }
+
+    /// Place `chain` (root first, each the child of the one before) from
+    /// its bones' own states `owns`, each turned `turns` degrees: each
+    /// joint on the canvas with the sign a turn there takes on it, and the
+    /// last bone's tip.
+    fn chain_pose(
+        &self,
+        chain: &[usize],
+        owns: &[deform::Bone],
+        turns: &[f32],
+        joints: &mut Vec<(Vec2, f32)>,
+    ) -> Option<Vec2> {
+        joints.clear();
+        let mut last: Option<(deform::Resolved, f32)> = None;
+        for ((&di, own), &t) in chain.iter().zip(owns).zip(turns) {
+            let DeformerKind::Bone(b) = &self.model.deformers.get(di)?.kind else { return None };
+            let mut own = *own;
+            own.angle += t;
+            let res = match last {
+                None => self.resolve_bone_at(di, &own),
+                Some((p, _)) => resolve_bone(
+                    &own,
+                    b.inherit,
+                    Parent::Bone { world: p.map, plain: p.plain, scale: p.scale },
+                ),
+            };
+            let sign = if res.map.det() * Affine::bone(&own).det() < 0.0 { -1.0 } else { 1.0 };
+            joints.push((v2(res.map.tx, res.map.ty), sign));
+            last = Some((res, b.length));
+        }
+        let (end, length) = last?;
+        Some(end.map.apply_v(v2(0.0, length)))
+    }
+
+    /// Auto IK: the turns (degrees, each bone's own, root first) that bring
+    /// the tip of `chain`'s last bone onto `target` (model units) from the
+    /// pose shown now, by the same solve long IK chains use. `chain` runs
+    /// from its root down, each bone the child of the one before. None when
+    /// it is not such a chain of shown bones.
+    pub fn reach(&self, chain: &[usize], target: (f32, f32)) -> Option<Vec<f32>> {
+        let parent = |d: usize| self.model.deformers.get(d).and_then(|x| x.parent_deformer);
+        if chain.is_empty()
+            || !chain.windows(2).all(|w| matches!(*w, [a, b] if parent(b) == Some(a as u32)))
+        {
+            return None;
+        }
+        let owns: Vec<deform::Bone> = chain
+            .iter()
+            .map(|&d| {
+                self.model.deformers.get(d).filter(|x| x.kind.is_bone())?;
+                self.bone_state(d)
+            })
+            .collect::<Option<_>>()?;
+        let mut turns = vec![0.0; chain.len()];
+        let mut joints = Vec::with_capacity(chain.len());
+        ik::ccd(&mut turns, &mut joints, v2(target.0, target.1), |t, j| {
+            self.chain_pose(chain, &owns, t, j)
+        })?;
+        Some(turns)
+    }
+
+    /// A long chain (three bones or more): cyclic coordinate descent from
+    /// the keyed pose, into `sc.turns`.
+    fn solve_long_ik(
+        &self,
+        plan: &ik::Plan,
+        own: &deform::Bone,
+        target: Vec2,
+        mix: f32,
+        sc: &mut IkScratch,
+    ) -> Option<()> {
+        let values = &self.values;
+        let eps = &self.eps;
+        sc.owns.clear();
+        sc.owns.push(*own);
+        for &bi in plan.chain.iter().skip(1) {
+            let d = self.model.deformers.get(bi)?;
+            let DeformerKind::Bone(b) = &d.kind else { return None };
+            let in_range = blend::corners(
+                &d.binding,
+                |p| values.get(p).copied().unwrap_or(0.0),
+                |p| eps.get(p).copied().unwrap_or((0.001, 0.0015)),
+                &mut sc.corners,
+            );
+            if !in_range {
+                return None;
+            }
+            sc.owns.push(Self::local_bone(
+                &self.model.parameters,
+                &self.eps,
+                &self.values,
+                d,
+                b,
+                &sc.corners,
+                &mut sc.shape_corners,
+                &mut sc.base,
+            ));
+        }
+        sc.turns.clear();
+        sc.turns.resize(plan.chain.len(), 0.0);
+        let (owns, turns, joints) = (&sc.owns, &mut sc.turns, &mut sc.joints);
+        ik::ccd(turns, joints, target, |t, j| self.chain_pose(&plan.chain, owns, t, j))?;
+        for t in turns.iter_mut() {
+            *t *= mix;
+        }
+        Some(())
+    }
+
+    /// One or two bones solved in closed form: the root's turn and its
+    /// child's.
+    fn solve_short_ik(
+        &self,
+        plan: &ik::Plan,
+        own: &deform::Bone,
+        target: Vec2,
+        mix: f32,
+        bend: bool,
+        sc: &mut IkScratch,
+    ) -> Option<(f32, f32)> {
+        let values = &self.values;
+        let eps = &self.eps;
         let root = self.resolve_bone_at(plan.root, own);
         let joint = v2(root.map.tx, root.map.ty);
         // +1, or -1 when the frame the bone resolves into reflects
@@ -2152,6 +2317,7 @@ mod tests {
             original_shapes: Vec::new(),
             clip_groups: Vec::new(),
             ik: Vec::new(),
+            bone_switches: Vec::new(),
         }
     }
 

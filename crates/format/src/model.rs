@@ -272,6 +272,10 @@ pub struct BoneData {
     /// What the bone takes from its parent.
     #[serde(default)]
     pub inherit: Inherit,
+    /// Auto IK stops here: dragging a bone below it by its tip bends the
+    /// bones up to this one and no further.
+    #[serde(default)]
+    pub chain_root: bool,
 }
 
 impl BoneData {
@@ -284,6 +288,7 @@ impl BoneData {
             shears_x: Vec::new(),
             shears_y: Vec::new(),
             inherit: Inherit::Normal,
+            chain_root: false,
         }
     }
 }
@@ -809,18 +814,62 @@ pub struct Model {
     /// Bone chains that reach for a target, solved each frame.
     #[serde(default)]
     pub ik: Vec<IkConstraint>,
+    /// Alternative bone sets switched by a parameter (vitruvian bones).
+    #[serde(default)]
+    pub bone_switches: Vec<BoneSwitch>,
 }
 
-/// Turns a chain of one or two bones toward a target bone's joint. One
-/// bone aims its y axis at the target; two (a bone and its child) bend so
-/// the child's tip, `length` along its y axis, reaches it, or point
-/// straight at it when it is out of reach. Solved after the chain's own
+/// Several sets of bones standing in for one another (a straight arm and a
+/// bent one), one of them active at a time: the set whose number is the
+/// switch parameter's value, rounded (stepped, no blend between sets).
+///
+/// Sets correspond bone for bone, in list order. A mesh weighted to the
+/// k-th bone of any set follows the k-th bone of the active set, from the
+/// pose it was bound in, so the same art takes each set's pose. A bone
+/// with no counterpart in the active set keeps its own. Bones of inactive
+/// sets are hidden on the canvas; what hangs from them without weights
+/// still follows them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoneSwitch {
+    pub id: String,
+    /// Index into `Model::parameters`.
+    pub parameter: u32,
+    pub sets: Vec<BoneSet>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BoneSet {
+    pub name: String,
+    /// Deformer indices, in the order they correspond across sets.
+    pub bones: Vec<u32>,
+}
+
+impl BoneSwitch {
+    /// The set a parameter value picks.
+    pub fn active(&self, value: f32) -> usize {
+        let last = self.sets.len().saturating_sub(1);
+        if !value.is_finite() || value <= 0.0 {
+            return 0;
+        }
+        (value.round() as usize).min(last)
+    }
+}
+
+/// Turns a chain of bones toward a target bone's joint. One bone aims its
+/// y axis at the target; two (a bone and its child) bend so the child's
+/// tip, `length` along its y axis, reaches it, or point straight at it
+/// when it is out of reach. Three or more, each the child of the one
+/// before, are bent from their keyed pose by cyclic coordinate descent
+/// until the last one's tip reaches it. Solved after the chain's own
 /// keyforms, before anything under it, so everything under it follows.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IkConstraint {
     pub id: String,
-    /// Deformer indices: one bone, or a bone then its child.
+    /// Deformer indices: the chain's root first, each the child of the one
+    /// before.
     pub bones: Vec<u32>,
     /// A bone before the chain in deformer order, so it is placed first.
     pub target: u32,

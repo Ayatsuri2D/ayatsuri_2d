@@ -12,7 +12,10 @@
 //!   and gets mesh keyforms at every key of the bones below that one,
 //!   crossed with its own keys (exact there);
 //! - an IK chain's bones get their solved turns as keyforms over their own
-//!   keys and the keys that move the target and the constraint.
+//!   keys and the keys that move the target and the constraint;
+//! - a bone switch's weighted meshes get keyforms at each set's number on
+//!   the switch parameter, with a pair of keys close either side of each
+//!   step between them, so the set changes there as the runtime's does.
 //!
 //! Every deformer keeps its index, so nothing that points at one moves.
 
@@ -124,6 +127,7 @@ impl std::error::Error for BakeError {}
 pub fn has_bones(model: &Model) -> bool {
     model.deformers.iter().any(|d| d.kind.is_bone())
         || !model.ik.is_empty()
+        || !model.bone_switches.is_empty()
         || model.art_meshes.iter().any(|m| m.skin.as_ref().is_some_and(|s| !s.weights.is_empty()))
 }
 
@@ -178,12 +182,12 @@ fn axes_of(model: &Model, d: usize) -> Axes {
 /// above it and the target with what is above that.
 fn driving(model: &Model, plans: &[ik::Plan], d: usize) -> Axes {
     let mut s = axes_of(model, d);
-    if let Some(plan) = plans.iter().find(|p| p.root == d || p.child == Some(d)) {
+    if let Some(plan) = plans.iter().find(|p| p.holds(d)) {
         if let Some(c) = model.ik.get(plan.constraint) {
             merge(&mut s, &own_axes(&c.binding), true);
         }
-        let mut from = vec![plan.root, plan.target];
-        from.extend(plan.child);
+        let mut from = vec![plan.target];
+        from.extend_from_slice(&plan.chain);
         from.extend(ancestors(model, plan.root));
         from.extend(ancestors(model, plan.target));
         for x in from {
@@ -191,6 +195,34 @@ fn driving(model: &Model, plans: &[ik::Plan], d: usize) -> Axes {
         }
     }
     s
+}
+
+/// The keys a bone switch bakes on: its parameter, each set's number with
+/// a key a step's width either side of each half way between them (the
+/// runtime rounds there), and the sets' numbers alone for the error sweep.
+fn switch_keys(model: &Model, w: usize) -> Option<(u32, Vec<f32>, Vec<f32>)> {
+    let sw = model.bone_switches.get(w)?;
+    let param = model.parameters.get(sw.parameter as usize)?;
+    let n = sw.sets.len();
+    if n < 2 {
+        return None;
+    }
+    // past the parameter's snap to a key, and past the span below which
+    // keys don't interpolate
+    let step = (2.0 * 0.1f32.powi(param.decimals.clamp(0, 10))).clamp(1e-3, 0.1);
+    let inside = |v: f32| v.clamp(param.min, param.max);
+    let at_sets: Vec<f32> = (0..n).map(|i| inside(i as f32)).collect();
+    // the parameter's ends too, so the mesh is not switched off past the
+    // sets' numbers
+    let mut keys = at_sets.clone();
+    keys.extend_from_slice(&[param.min, param.max]);
+    for i in 0..n - 1 {
+        let half = i as f32 + 0.5;
+        keys.extend_from_slice(&[inside(half - step), inside(half + step)]);
+    }
+    keys.sort_by(f32::total_cmp);
+    keys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    Some((sw.parameter, keys, at_sets))
 }
 
 /// A warp's unit square laid over a box of a bone's local space.
@@ -528,7 +560,7 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
         let DeformerKind::Bone(b) = &d.kind else { continue };
         merge(&mut touched, &own_axes(&d.binding), false);
         let target = Target::Deformer(i);
-        let in_ik = plans.iter().any(|p| p.root == i || p.child == Some(i));
+        let in_ik = plans.iter().any(|p| p.holds(i));
         if !warp.get(i).copied().unwrap_or(false) {
             report.rotations += 1;
             if in_ik {
@@ -761,6 +793,14 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
                 merge(&mut want, &driving(model, &plans, e as usize), true);
             }
         }
+        // a bone switch it reads: its parameter at each set and either side
+        // of each step
+        for &w in orig.skinning.mesh_switches.get(mi).map(Vec::as_slice).unwrap_or(&[]) {
+            if let Some((p, keys, at_sets)) = switch_keys(model, w) {
+                merge(&mut want, &vec![(p, keys, false)], false);
+                merge(&mut touched, &vec![(p, at_sets, false)], false);
+            }
+        }
         let target = Target::ArtMesh(mi);
         if widen(model, &mut out, target, &m.id, &want, false, SAMPLING)? {
             report.notes.push(format!("{}: too many keys for the curve on some axes", m.id));
@@ -894,6 +934,7 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
         m.skin = None;
     }
     out.ik.clear();
+    out.bone_switches.clear();
 
     let (at_keys, between_keys) = sweep(model, &out, &touched);
     report.at_keys = at_keys;
@@ -972,8 +1013,8 @@ fn sweep(a: &Model, b: &Model, axes: &Axes) -> (f32, f32) {
 #[cfg(test)]
 mod tests {
     use ayatsuri_format::model::{
-        ArtMesh, Binding, BindingAxis, BlendShape, BoneData, Deformer, DeformerKind, IkConstraint,
-        Model, Parameter, RotationData, Skin, WarpData,
+        ArtMesh, Binding, BindingAxis, BlendShape, BoneData, BoneSet, BoneSwitch, Deformer,
+        DeformerKind, IkConstraint, Model, Parameter, RotationData, Skin, WarpData,
     };
 
     use super::bake_bones;
@@ -1383,5 +1424,135 @@ mod tests {
         let (_, k, b) = bake("own keyforms plus weights", &m);
         assert!(k < 1e-4, "{k}");
         assert!(b < 1e-2, "{b}");
+    }
+
+    /// The tip of bone `b` in `p` now.
+    fn tip(p: &Puppet, b: usize) -> (f32, f32) {
+        crate::bone_edit::bone_ends(p, b).unwrap().1
+    }
+
+    #[test]
+    fn a_long_ik_chain_bakes_its_solved_turns() {
+        // the target (0) moves sideways on P2; a three-bone leg reaches it
+        let mut target = bone(None, 2, &[-1.0, 0.0, 1.0], (1.2, 1.0), 0.0);
+        if let DeformerKind::Bone(b) = &mut target.kind {
+            b.rotation.origins_x = vec![0.6, 1.2, 1.5];
+        }
+        let mut m = model(
+            vec![
+                target,
+                bone(None, 0, &[-1.0, 0.0, 1.0], (0.0, 0.0), 10.0),
+                bone(Some(1), 1, &[-1.0, 0.0, 1.0], (0.0, 1.0), 10.0),
+                bone(Some(2), 0, &[-1.0, 1.0], (0.0, 1.0), 5.0),
+            ],
+            vec![
+                mesh(Some(1), vec![0.0, 1.0, 0.5, 0.0, 0.0, 0.5], None),
+                mesh(Some(3), vec![0.0, 1.0, 0.5, 0.0, 0.0, 0.5], None),
+            ],
+        );
+        m.ik.push(IkConstraint {
+            id: "IK".into(),
+            bones: vec![1, 2, 3],
+            target: 0,
+            binding: Binding::default(),
+            mix: vec![1.0],
+            bend_positive: vec![true],
+        });
+        // the runtime plants the foot on the target at every pose
+        let mut p = Puppet::new(m.clone());
+        for v in [[-1.0, 0.5, -1.0], [0.0, 0.0, 0.0], [1.0, -1.0, 0.6]] {
+            for (i, &x) in v.iter().enumerate() {
+                p.set_value(i, x);
+            }
+            p.update();
+            let (t, f) = (crate::bone_edit::bone_ends(&p, 0).unwrap().0, tip(&p, 3));
+            assert!((t.0 - f.0).hypot(t.1 - f.1) < 1e-3, "{v:?}: {t:?} {f:?}");
+        }
+        let (_, k, b) = bake("long IK chain", &m);
+        assert!(k < 1e-4, "{k}");
+        assert!(b < 5e-2, "{b}");
+    }
+
+    #[test]
+    fn pins_bake_as_rotations_or_warps() {
+        let mut pin = bone(None, 0, &[-1.0, 0.0, 1.0], (0.2, 0.1), 0.0);
+        if let DeformerKind::Bone(b) = &mut pin.kind {
+            b.length = 0.0;
+            b.rotation.origins_x = vec![0.0, 0.2, 0.5];
+        }
+        let mut sheared = bone(None, 1, &[-1.0, 0.0, 1.0], (-0.3, 0.4), 0.0);
+        if let DeformerKind::Bone(b) = &mut sheared.kind {
+            b.length = 0.0;
+        }
+        shear(&mut sheared, 10.0);
+        let m = model(
+            vec![pin, sheared],
+            vec![mesh(
+                None,
+                TRI.to_vec(),
+                Some(skin(&[&[(1, 1.0)], &[(0, 0.5), (1, 0.5)], &[(0, 1.0)]])),
+            )],
+        );
+        let (out, k, b) = bake("pins", &m);
+        assert!(matches!(out.deformers[0].kind, DeformerKind::Rotation(_)));
+        assert!(matches!(out.deformers[1].kind, DeformerKind::Warp(_)));
+        assert!(k < 1e-4, "{k}");
+        assert!(b < 1e-2, "{b}");
+    }
+
+    #[test]
+    fn a_bone_switch_bakes_on_its_parameter() {
+        // under S: set A (A1, A2) straight, set B (B1, B2) bent at rest
+        let mut b1 = bone(Some(0), 0, &[-1.0, 0.0, 1.0], (0.0, 1.0), 20.0);
+        let mut b2 = bone(Some(3), 1, &[-1.0, 0.0, 1.0], (0.0, 1.0), 30.0);
+        for (d, by) in [(&mut b1, 60.0), (&mut b2, -40.0)] {
+            if let DeformerKind::Bone(b) = &mut d.kind {
+                for a in &mut b.rotation.angles {
+                    *a += by;
+                }
+            }
+        }
+        let mut m = model(
+            vec![
+                bone(None, 0, &[-1.0, 0.0, 1.0], (0.2, 0.1), 0.0),
+                bone(Some(0), 0, &[-1.0, 0.0, 1.0], (0.0, 1.0), 30.0),
+                bone(Some(1), 1, &[-1.0, 0.0, 1.0], (0.0, 1.0), 45.0),
+                b1,
+                b2,
+            ],
+            vec![mesh(
+                None,
+                TRI.to_vec(),
+                Some(skin(&[&[(2, 1.0)], &[(1, 0.5), (2, 0.5)], &[(1, 1.0)]])),
+            )],
+        );
+        m.bone_switches.push(BoneSwitch {
+            id: "Arm".into(),
+            parameter: 2,
+            sets: vec![
+                BoneSet { name: "Straight".into(), bones: vec![1, 2] },
+                BoneSet { name: "Bent".into(), bones: vec![3, 4] },
+            ],
+        });
+        // the runtime: the art follows the bent set when it is on
+        let mut p = Puppet::new(m.clone());
+        p.update();
+        let straight = p.mesh_drawn_positions(0).unwrap();
+        p.set_value(2, 1.0);
+        p.update();
+        let bent = p.mesh_drawn_positions(0).unwrap();
+        assert!(straight.iter().zip(&bent).any(|(a, b)| (a - b).abs() > 0.1));
+        let (out, k, b) = bake("bone switch", &m);
+        assert!(out.bone_switches.is_empty());
+        assert!(out.art_meshes[0].binding.axes.iter().any(|a| a.parameter == 2));
+        assert!(k < 1e-4, "{k}");
+        // between keys it strays only as far as any mesh weighted across
+        // two turning bones does (the curve through the keys)
+        assert!(b < 8e-2, "{b}");
+        // the switch adds nothing: close either side of the step the baked
+        // set is the one the runtime shows, as far from it as well inside
+        let at = |v: f32| worst(&m, &out, &[[0.3, -0.2, v]]);
+        assert!((at(0.49) - at(0.2)).abs() < 1e-4, "{} {}", at(0.49), at(0.2));
+        assert!((at(0.51) - at(0.8)).abs() < 1e-4, "{} {}", at(0.51), at(0.8));
     }
 }

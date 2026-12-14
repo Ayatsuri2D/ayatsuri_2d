@@ -1007,11 +1007,11 @@ impl EditorUi {
                     super::set_notice(&mut self.notice, super::bones::bind_message(e));
                 }
             }
-            let can_ik = (2..=3).contains(&picked.len());
+            let can_ik = picked.len() >= 2;
             if ui
                 .add_enabled(can_ik, egui::Button::new(crate::i18n::tr("Add IK")))
                 .on_disabled_hover_text(crate::i18n::tr(
-                    "Pick one or two bones for the chain, then the target bone last.",
+                    "Pick the bones of the chain, then the target bone last.",
                 ))
                 .clicked()
                 && let Some((&target, chain)) = picked.split_last()
@@ -1034,6 +1034,70 @@ impl EditorUi {
                 }
             }
         });
+        section(
+            ui,
+            crate::i18n::tr("Auto IK"),
+            "With Auto IK on, dragging a bone by its tip with the arrow bends the bones above it so the tip follows the pointer, in the keyform the parameters sit on, as one undo step. The chain goes up to a bone marked Chain root in the Inspector, or as many bones as Chain length says (0: up to a chain root or the top). Ctrl still turns the bone alone. A bone's Target in the Inspector keeps its chain reaching for another bone all the time, so a foot stays planted.",
+        );
+        grid(ui, "td-bones-ik", |ui| {
+            row(ui, crate::i18n::tr("Auto IK"), |ui| {
+                ui.checkbox(&mut self.tool_opts.bones.auto_ik, "");
+            });
+            row(ui, crate::i18n::tr("Chain length"), |ui| {
+                ui.add(egui::DragValue::new(&mut self.tool_opts.bones.ik_chain).range(0..=32))
+                    .on_hover_text(crate::i18n::tr("Bones that bend; 0 goes up to a chain root"));
+            });
+        });
+        section(
+            ui,
+            crate::i18n::tr("Bone switches"),
+            "Several sets of bones for one limb (a straight arm, a bent one), one shown at a time. Pick the first bone of each set (they must share a parent), then Make switch: a new parameter picks the set, stepped, so it can be keyed. Art weighted to one set follows the same bones of the set that is on. Click a set below to show it.",
+        );
+        let model = s.puppet.model();
+        let tops = ayatsuri_core::bone_edit::top_bones(model, &picked);
+        if ui
+            .add_enabled(tops.len() >= 2, egui::Button::new(crate::i18n::tr("Make switch")))
+            .on_disabled_hover_text(crate::i18n::tr(
+                "Pick the first bone of each set, two sets or more.",
+            ))
+            .clicked()
+        {
+            let mut failed = None;
+            if s.edit(|m| match ayatsuri_core::bone_edit::add_bone_switch(m, &tops) {
+                Ok(_) => true,
+                Err(e) => {
+                    failed = Some(e);
+                    false
+                }
+            }) {
+                // its parameter shows in the Parameters palette, named as its id
+                let pi = s.puppet.model().parameters.len() - 1;
+                let id = s.puppet.model().parameters.get(pi).map(|p| p.id.clone());
+                s.param_names.push(id.unwrap_or_default());
+                s.param_colors.push(None);
+                if s.groups.is_empty() {
+                    s.groups.push(crate::session::ParamGroup {
+                        name: String::new(),
+                        params: Vec::new(),
+                        open: true,
+                        color: None,
+                    });
+                }
+                if let Some(g) = s.groups.first_mut() {
+                    g.params.push(pi);
+                }
+                log::info!("bone switch over {} sets", tops.len());
+            }
+            if let Some(e) = failed {
+                super::set_notice(&mut self.notice, super::bones::switch_message(e));
+            }
+        }
+        for w in 0..s.puppet.model().bone_switches.len() {
+            let id =
+                s.puppet.model().bone_switches.get(w).map(|x| x.id.clone()).unwrap_or_default();
+            ui.label(egui::RichText::new(id).size(11.5));
+            super::bones::switch_buttons(ui, s, w);
+        }
     }
 
     fn td_weights(&mut self, ui: &mut Ui) {

@@ -11,6 +11,11 @@
 // values, its length and what it takes from its parent, its IK, and a
 // mesh's weights.
 //
+// A click with the Bone tool where no bone is makes a pin (a bone of no
+// length). With Auto IK on, dragging a bone by its tip bends the chain
+// above it (see the viewport's rotation drag). A bone switch picks one of
+// several bone sets by a parameter; the sets it has off are hidden here.
+//
 // The canvas borrows the session while it draws, so the tools here take
 // what they need and hand back what to do.
 
@@ -35,11 +40,25 @@ pub(super) struct BoneOpts {
     pub(super) strength: f32,
     /// What Replace paints toward.
     pub(super) value: f32,
+    /// Dragging a bone by its tip bends the bones above it so the tip
+    /// follows the pointer.
+    pub(super) auto_ik: bool,
+    /// How many bones Auto IK and a Target bend: 0 for up to the first
+    /// chain root.
+    pub(super) ik_chain: usize,
 }
 
 impl Default for BoneOpts {
     fn default() -> Self {
-        Self { smoothness: 0.5, brush: WeightBrush::Add, radius: 40.0, strength: 0.5, value: 1.0 }
+        Self {
+            smoothness: 0.5,
+            brush: WeightBrush::Add,
+            radius: 40.0,
+            strength: 0.5,
+            value: 1.0,
+            auto_ik: false,
+            ik_chain: 0,
+        }
     }
 }
 
@@ -159,7 +178,7 @@ impl View {
         )
     }
 
-    fn model(self, p: Pos2) -> (f32, f32) {
+    pub(super) fn model(self, p: Pos2) -> (f32, f32) {
         let c = self.canvas;
         let k = (self.scale * c.pixels_per_unit).abs().max(1e-9).copysign(c.pixels_per_unit);
         let k = if k == 0.0 { 1e-9 } else { k };
@@ -170,11 +189,14 @@ impl View {
     }
 }
 
-/// Each shown bone's joint and tip on screen.
+/// Each shown bone's joint and tip on screen. The sets a bone switch has
+/// off are not shown.
 pub(super) fn segments(s: &Session, view: View) -> Vec<(usize, Pos2, Pos2)> {
     let model = s.puppet.model();
+    let off = bone_edit::switched_off(model, &values(s));
     (0..model.deformers.len())
         .filter(|&d| is_bone(model, d) && s.deformer_shown.get(d).copied().unwrap_or(true))
+        .filter(|d| !off.contains(d))
         .filter_map(|d| {
             let (j, t) = bone_edit::bone_ends(&s.puppet, d)?;
             Some((d, view.screen(j), view.screen(t)))
@@ -237,12 +259,14 @@ pub(super) fn bone_at(segs: &[(usize, Pos2, Pos2)], p: Pos2) -> Option<usize> {
 }
 
 /// A bone as a tapered shape: widest a little past the joint, a point at
-/// the tip, a ring at the joint.
+/// the tip, a ring at the joint. A pin (or a bone too short to see) is a
+/// dot in a ring.
 fn bone_shape(vp: &Painter, a: Pos2, b: Pos2, color: Color32, strong: bool) {
     let ab = b - a;
     let len = ab.length();
     if len < 1.0 {
-        vp.circle_stroke(a, 4.0, Stroke::new(1.4, color));
+        vp.circle_filled(a, 2.5, color);
+        vp.circle_stroke(a, 6.0, Stroke::new(if strong { 1.8 } else { 1.4 }, color));
         return;
     }
     let dir = ab / len;
@@ -297,8 +321,10 @@ pub(super) enum BoneAct {
     },
 }
 
-/// The Bone tool: click picks, a drag draws a bone. `selected` is the bone
-/// whose tip starts a child, `parent` where a bone drawn elsewhere goes.
+/// The Bone tool: a click on a bone picks it, one elsewhere makes a pin
+/// there, a drag draws a bone. `selected` is the bone whose tip starts a
+/// child (and that a pin goes under), `parent` where a bone drawn
+/// elsewhere goes.
 pub(super) fn bone_tool(
     ui: &Ui,
     vp: &Painter,
@@ -340,7 +366,14 @@ pub(super) fn bone_tool(
     if resp.clicked()
         && let Some(p) = resp.interact_pointer_pos()
     {
-        act = Some(BoneAct::Pick { bone: bone_at(segs, p), add: mods.command || mods.shift });
+        let add = mods.command || mods.shift;
+        act = Some(match bone_at(segs, p) {
+            None if !add => {
+                let at = view.model(p);
+                BoneAct::Create { parent: selected.or(parent), joint: at, tip: at }
+            }
+            bone => BoneAct::Pick { bone, add },
+        });
     }
     if resp.drag_started() {
         let start = ui.ctx().input(|i| i.pointer.press_origin()).or(ptr);
@@ -889,11 +922,22 @@ pub(super) fn ik_message(e: IkError) -> &'static str {
         IkError::ChainLength => {
             tr("Pick one or two bones for the chain, then the target bone last.")
         }
-        IkError::NotChain => tr("The two chain bones must be a bone and its child."),
+        IkError::NotChain => tr("The chain's bones must each be the child of another of them."),
         IkError::NotBone => tr("The chain and the target must all be bones."),
         IkError::TargetInChain => tr("The target can't be in the chain or under it."),
         IkError::Taken => tr("A bone of this chain already has IK."),
         IkError::Order => tr("The target can't be placed before the chain."),
+    }
+}
+
+/// What a failed Make switch says.
+pub(super) fn switch_message(e: bone_edit::SwitchError) -> &'static str {
+    use bone_edit::SwitchError;
+    match e {
+        SwitchError::TooFew => tr("Pick the first bone of each set, two sets or more."),
+        SwitchError::NotBone => tr("Pick one or more bones first."),
+        SwitchError::NotSiblings => tr("The sets' first bones must share one parent."),
+        SwitchError::Taken => tr("A bone of these sets is in a switch already."),
     }
 }
 
@@ -949,7 +993,7 @@ fn values(s: &Session) -> Vec<f32> {
 pub(super) fn bone_rows(ui: &mut Ui, s: &mut Session, bone: usize) {
     let model = s.puppet.model();
     let Some(DeformerKind::Bone(b)) = model.deformers.get(bone).map(|d| &d.kind) else { return };
-    let (mut length, inherit) = (b.length, b.inherit);
+    let (mut length, inherit, chain_root) = (b.length, b.inherit, b.chain_root);
     let at = ayatsuri_core::keyform::keyform_at(model, Target::Deformer(bone), &values(s));
     let fields = [
         (BoneField::Angle, tr("Angle"), 0.5, "°"),
@@ -1003,6 +1047,116 @@ pub(super) fn bone_rows(ui: &mut Ui, s: &mut Session, bone: usize) {
             .on_hover_text(tr("What the bone takes from its parent"));
         if pick != inherit && s.edit(|m| bone_edit::set_bone_inherit(m, bone, pick)) {
             log::info!("bone {bone} inherits {pick:?}");
+        }
+    });
+    ui.horizontal(|ui| {
+        label(ui, "");
+        let mut on = chain_root;
+        if ui
+            .checkbox(&mut on, tr("Chain root"))
+            .on_hover_text(tr("Auto IK and Target chains stop at this bone"))
+            .changed()
+            && s.edit(|m| bone_edit::set_chain_root(m, bone, on))
+        {
+            log::info!("bone {bone}: chain root {on}");
+        }
+    });
+}
+
+/// The Inspector's Target row for a bone: the bone its chain reaches for
+/// (an IK constraint from this bone up its chain, made or remade), or
+/// none. `chain` is how many bones bend, 0 for up to a chain root.
+pub(super) fn target_row(
+    ui: &mut Ui,
+    s: &mut Session,
+    bone: usize,
+    chain: usize,
+    notice: &mut Option<(String, Option<f64>)>,
+) {
+    let model = s.puppet.model();
+    let now = bone_edit::ik_ending_at(model, bone)
+        .and_then(|c| model.ik.get(c))
+        .map(|c| c.target as usize);
+    let bones: Vec<(usize, String)> = (0..model.deformers.len())
+        .filter(|&d| d != bone && is_bone(model, d))
+        .filter(|&d| !ayatsuri_core::edit::deformer_under(model, d, bone))
+        .map(|d| (d, s.deformer_name(d)))
+        .collect();
+    let mut pick = now;
+    ui.horizontal(|ui| {
+        label(ui, tr("Target"));
+        let shown = now.map_or_else(|| tr("None").to_string(), |t| s.deformer_name(t));
+        egui::ComboBox::from_id_salt(("bone-target", bone))
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pick, None, tr("None"));
+                for (d, name) in &bones {
+                    ui.selectable_value(&mut pick, Some(*d), name);
+                }
+            })
+            .response
+            .on_hover_text(tr(
+                "The bone this bone's chain reaches for, so a foot stays planted: IK from this bone up its chain (Tool Details > Chain length)",
+            ));
+    });
+    if pick != now {
+        let mut failed = None;
+        if s.edit(|m| match bone_edit::set_ik_target(m, bone, pick, chain) {
+            Ok(_) => true,
+            Err(e) => {
+                failed = Some(e);
+                false
+            }
+        }) {
+            log::info!("bone {bone} reaches for {pick:?}");
+        }
+        if let Some(e) = failed {
+            super::set_notice(notice, ik_message(e));
+        }
+    }
+}
+
+/// The Inspector's row for a bone in a bone switch: the switch, its sets
+/// (a click turns one on) and taking the switch off.
+pub(super) fn switch_rows(ui: &mut Ui, s: &mut Session, bone: usize) {
+    let model = s.puppet.model();
+    let Some((w, set)) = bone_edit::switch_of(model, bone) else { return };
+    let Some(sw) = model.bone_switches.get(w).cloned() else { return };
+    ui.separator();
+    ui.label(
+        egui::RichText::new(trf(
+            "{id}: set {set} of {count}",
+            &[("id", &sw.id), ("set", &(set + 1)), ("count", &sw.sets.len())],
+        ))
+        .size(11.5),
+    );
+    switch_buttons(ui, s, w);
+    ui.horizontal(|ui| {
+        label(ui, "");
+        if ui
+            .button(tr("Delete switch"))
+            .on_hover_text(tr("The sets become plain bones again; the parameter stays"))
+            .clicked()
+            && s.edit(|m| bone_edit::delete_bone_switch(m, w))
+        {
+            log::info!("bone switch {w} deleted");
+        }
+    });
+}
+
+/// One button per set of bone switch `w`: a click sets its parameter to
+/// that set (and keys nothing).
+pub(super) fn switch_buttons(ui: &mut Ui, s: &mut Session, w: usize) {
+    let Some(sw) = s.puppet.model().bone_switches.get(w).cloned() else { return };
+    let p = sw.parameter as usize;
+    let on = sw.active(s.puppet.value(p));
+    ui.horizontal_wrapped(|ui| {
+        label(ui, tr("Sets"));
+        for (i, set) in sw.sets.iter().enumerate() {
+            if ui.selectable_label(i == on, &set.name).clicked() && i != on {
+                s.puppet.set_value(p, i as f32);
+                s.dirty = true;
+            }
         }
     });
 }
