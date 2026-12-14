@@ -2983,7 +2983,7 @@ impl EditorUi {
                         && d.deformer == di
                     {
                         let shift = ui.input(|i| i.modifiers.shift);
-                        if d.turning && !d.handle_only {
+                        if d.turning && !d.handle_only && d.ik.is_none() {
                             angle += d.turn(shift);
                         } else if !d.turning
                             && !d.scaling
@@ -3048,6 +3048,38 @@ impl EditorUi {
                             } else {
                                 parent_delta(&s.puppet, parent, local.0, local.1, wx, wy)
                             };
+                            let mods = ui.input(|i| i.modifiers);
+                            // Auto IK: a bone's tip drags its chain along
+                            let ik = (near_tip
+                                && bone_tip.is_some()
+                                && self.tool_opts.bones.auto_ik
+                                && !mods.command
+                                && !mods.alt)
+                                .then(|| {
+                                    let model = s.puppet.model();
+                                    let chain = ayatsuri_core::bone_edit::auto_ik_chain(
+                                        model,
+                                        di,
+                                        self.tool_opts.bones.ik_chain,
+                                    );
+                                    let values: Vec<f32> = (0..model.parameters.len())
+                                        .map(|i| s.puppet.value(i))
+                                        .collect();
+                                    let base = chain
+                                        .iter()
+                                        .map(|&b| {
+                                            let k = ayatsuri_core::keyform::keyform_at(
+                                                model,
+                                                ayatsuri_core::edit::Target::Deformer(b),
+                                                &values,
+                                            )?;
+                                            let r = model.deformers.get(b)?.kind.rotation()?;
+                                            Some((k, *r.angles.get(k)?))
+                                        })
+                                        .collect();
+                                    let turns = vec![0.0; chain.len()];
+                                    IkDrag { chain, base, turns }
+                                });
                             self.rot_drag = Some(RotDrag {
                                 deformer: di,
                                 turning: near_tip,
@@ -3065,14 +3097,18 @@ impl EditorUi {
                                 scale_from: (start - o).length().max(1.0),
                                 factor: 1.0,
                                 scale_base: None,
+                                ik,
                             });
                         }
                         // live turn: what the rotation holds swings with the
                         // handle; the angles go back before the real edit
-                        let turning_now = self
-                            .rot_drag
-                            .as_ref()
-                            .filter(|d| d.turning && d.deformer == di && !d.keep && !d.handle_only);
+                        let turning_now = self.rot_drag.as_ref().filter(|d| {
+                            d.turning
+                                && d.deformer == di
+                                && !d.keep
+                                && !d.handle_only
+                                && d.ik.is_none()
+                        });
                         let shift_now = ui.input(|i| i.modifiers.shift);
                         match (turning_now, &self.rot_live) {
                             (Some(d), _) => {
@@ -3147,6 +3183,29 @@ impl EditorUi {
                                     {
                                         *v = base * d.factor;
                                         s.dirty = true;
+                                    }
+                                }
+                            } else if let Some(ik) = &mut d.ik {
+                                // from the pose shown (last frame's turns in),
+                                // the turns still wanted, added to the rest
+                                let view = bones::View { origin, scale, canvas: c };
+                                let goal = view.model(ptr);
+                                if let Some(more) = s.puppet.reach(&ik.chain, goal) {
+                                    for (i, (&b, add)) in ik.chain.iter().zip(more).enumerate() {
+                                        let (Some(Some((k, a0))), Some(t)) =
+                                            (ik.base.get(i), ik.turns.get_mut(i))
+                                        else {
+                                            continue;
+                                        };
+                                        *t += add;
+                                        if let Some(a) = s
+                                            .puppet
+                                            .rotation_angles_mut(b)
+                                            .and_then(|v| v.get_mut(*k))
+                                        {
+                                            *a = a0 + *t;
+                                            s.dirty = true;
+                                        }
                                     }
                                 }
                             } else if d.turning && d.handle_only {
@@ -3235,6 +3294,42 @@ impl EditorUi {
                             {
                                 *v = base;
                                 s.dirty = true;
+                            }
+                            // Auto IK: the chain's live angles go back, then
+                            // its turns go in as one edit
+                            if let Some(ik) = &d.ik {
+                                for (&b, base) in ik.chain.iter().zip(&ik.base) {
+                                    if let Some((k, a0)) = *base
+                                        && let Some(a) = s
+                                            .puppet
+                                            .rotation_angles_mut(b)
+                                            .and_then(|v| v.get_mut(k))
+                                    {
+                                        *a = a0;
+                                        s.dirty = true;
+                                    }
+                                }
+                                let values: Vec<f32> = (0..s.puppet.model().parameters.len())
+                                    .map(|i| s.puppet.value(i))
+                                    .collect();
+                                let mut left = Vec::new();
+                                if s.edit(|m| {
+                                    let (changed, skipped) = ayatsuri_core::bone_edit::turn_chain(
+                                        m, &ik.chain, &ik.turns, &values,
+                                    );
+                                    left = skipped;
+                                    changed
+                                }) {
+                                    log::debug!("auto IK bent {:?}", ik.chain);
+                                }
+                                if !left.is_empty() {
+                                    set_notice(
+                                        &mut self.notice,
+                                        crate::i18n::tr(
+                                            "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.",
+                                        ),
+                                    );
+                                }
                             }
                             // meshes weighted to bones under it: without Ctrl
                             // they bend and stay bent, so their bones are

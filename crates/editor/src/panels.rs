@@ -1192,6 +1192,17 @@ struct RotDrag {
     scale_from: f32,
     factor: f32,
     scale_base: Option<(usize, f32)>,
+    /// Auto IK: a bone dragged by its tip bends its chain instead.
+    ik: Option<IkDrag>,
+}
+
+/// Auto IK on a bone's tip drag: the chain that bends, root first, each
+/// bone's keyform and stored angle there (None between keys), and the
+/// turns so far, live in the puppet until the release.
+struct IkDrag {
+    chain: Vec<usize>,
+    base: Vec<Option<(usize, f32)>>,
+    turns: Vec<f32>,
 }
 
 impl RotDrag {

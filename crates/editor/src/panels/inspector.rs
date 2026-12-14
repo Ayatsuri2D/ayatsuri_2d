@@ -357,7 +357,10 @@ impl EditorUi {
                 } else if bone_rows {
                     ui.separator();
                     bones::bone_rows(ui, s, i);
+                    let chain = self.tool_opts.bones.ik_chain;
+                    bones::target_row(ui, s, i, chain, &mut self.notice);
                     bones::ik_rows(ui, s, i, self.sel_param);
+                    bones::switch_rows(ui, s, i);
                 }
                 ui.separator();
                 original::inspector_rows(ui, s, ayatsuri_core::edit::Target::Deformer(i));
