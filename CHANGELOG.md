@@ -147,6 +147,10 @@
   now skipped and the id stays the same. Values from VTube Studio and
   other apps also wake the editor, so the model moves while it sits idle
   in the background, and returns to its pose once they stop.
+- **The Allow connection prompt could sit unseen.** It opened under the
+  API window or other palettes, so VTube Studio waited unapproved and the
+  API log showed `PluginNotRegistered`. It now opens above every window
+  and flashes the editor on the taskbar.
 - **Godot 3: `model_path` showed Null in the Inspector** and could only
   be set from a script. It now shows and saves like the other properties.
 
