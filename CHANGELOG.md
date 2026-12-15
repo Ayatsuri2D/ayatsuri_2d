@@ -140,6 +140,13 @@
 - **Change on a blend-shape parameter did nothing.** Change now moves an
   object's blend shape onto another blend-shape parameter it has no shape
   on yet (#80).
+- **VTube Studio's connection could leave the model still.** One
+  parameter VTube Studio sent that the open model lacks made the editor
+  drop the whole frame of values, and adding a parameter changed the
+  model's id so every frame after it was refused. Unknown parameters are
+  now skipped and the id stays the same. Values from VTube Studio and
+  other apps also wake the editor, so the model moves while it sits idle
+  in the background, and returns to its pose once they stop.
 - **Godot 3: `model_path` showed Null in the Inspector** and could only
   be set from a script. It now shows and saves like the other properties.
 

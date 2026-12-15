@@ -76,6 +76,9 @@ pub(crate) struct Shared {
     pub(crate) count_out: AtomicU64,
     /// Per-connection event queues: (connection, sender).
     events: Mutex<Vec<(u64, Sender<EventMsg>)>>,
+    /// Wakes the editor when a message arrives: an idle editor draws no
+    /// frames, and overrides and tool calls are only taken up in one.
+    wake: Option<egui::Context>,
     stop: AtomicBool,
     next_id: AtomicU64,
 }
@@ -126,12 +129,17 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Server {
     /// Listen on `port`, on localhost unless `remote` opens it to the network.
-    pub(crate) fn start(port: u16, remote: bool, clients: Vec<Client>) -> std::io::Result<Self> {
+    pub(crate) fn start(
+        port: u16,
+        remote: bool,
+        clients: Vec<Client>,
+        wake: Option<egui::Context>,
+    ) -> std::io::Result<Self> {
         let host = if remote { [0, 0, 0, 0] } else { [127, 0, 0, 1] };
         let listener = TcpListener::bind(SocketAddr::from((host, port)))?;
         // accept blocks, so an idle server costs nothing; stop wakes it
         let addr = listener.local_addr()?;
-        let shared = Arc::new(Shared { clients: Mutex::new(clients), ..Shared::default() });
+        let shared = Arc::new(Shared { clients: Mutex::new(clients), wake, ..Shared::default() });
         let s = shared.clone();
         std::thread::Builder::new().name("api-listen".into()).spawn(move || listen(listener, s))?;
         log::info!("Ayatsuri API listening on ws://{addr}");
@@ -237,6 +245,9 @@ fn serve(stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
         match ws.read() {
             Ok(tungstenite::Message::Text(text)) => {
                 record(&shared, &peer.to_string(), true, text.as_str());
+                if let Some(ctx) = &shared.wake {
+                    ctx.request_repaint();
+                }
                 // tool calls wait on the editor, so they run without the
                 // snapshot locks held
                 let reply = if protocol::is_tool_request(text.as_str()) {
@@ -300,7 +311,7 @@ mod tests {
     /// A real socket round trip: register, get allowed, read the model.
     #[test]
     fn talks_websocket_on_localhost() {
-        let server = Server::start(0, false, Vec::new()).unwrap();
+        let server = Server::start(0, false, Vec::new(), None).unwrap();
         lock(&server.shared.snap).model_uid = Some("42".into());
         let url = format!("ws://{}", server.addr);
         let (mut ws, _) = tungstenite::connect(url).unwrap();
@@ -334,7 +345,7 @@ mod tests {
     /// refused without touching the queue.
     #[test]
     fn tool_calls_queue_for_the_editor_and_answer_on_the_socket() {
-        let server = Server::start(0, false, Vec::new()).unwrap();
+        let server = Server::start(0, false, Vec::new(), None).unwrap();
         let shared = server.shared.clone();
         let url = format!("ws://{}", server.addr);
         let (mut ws, _) = tungstenite::connect(url).unwrap();

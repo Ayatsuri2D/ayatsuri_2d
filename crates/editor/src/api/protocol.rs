@@ -409,8 +409,11 @@ pub(crate) fn handle(text: &str, conn: &mut Conn, w: &mut World) -> Option<Strin
                 else {
                     return err("InvalidParameter");
                 };
+                // an id the open model lacks is skipped, not the whole
+                // message: VTube Studio streams its own model's parameters,
+                // which can be a few more or fewer than the open one's
                 let Some(p) = snap.params.iter().find(|p| p.id == id) else {
-                    return err("InvalidParameter");
+                    continue;
                 };
                 // a temporary override, clamped like the slider would be
                 let v = if p.repeat { v } else { v.clamp(p.min, p.max) };
@@ -567,10 +570,16 @@ mod tests {
         );
         assert_eq!(set["Type"], "Response");
         assert_eq!(r.overrides["ParamAngleX"].0, 30.0);
-        let bad = r.call(
+        // unknown ids are skipped and the rest still land
+        let mixed = r.call(
             "SetParameterValues",
-            json!({"ModelUID":"1001","Parameters":[{"Id":"Nope","Value":1}]}),
+            json!({"ModelUID":"1001","Parameters":[{"Id":"Nope","Value":1},{"Id":"ParamAngleX","Value":-4}]}),
         );
+        assert_eq!(mixed["Type"], "Response");
+        assert!(!r.overrides.contains_key("Nope"));
+        assert_eq!(r.overrides["ParamAngleX"].0, -4.0);
+        let bad =
+            r.call("SetParameterValues", json!({"ModelUID":"1001","Parameters":[{"Value":1}]}));
         assert_eq!(bad["Data"]["ErrorType"], "InvalidParameter");
         let wrong = r.call("GetParameters", json!({"ModelUID":"999"}));
         assert_eq!(wrong["Data"]["ErrorType"], "InvalidModel");
