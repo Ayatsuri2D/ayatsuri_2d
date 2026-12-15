@@ -120,7 +120,6 @@
   "Pendulum preview": "摆锤预览",
   "Name:": "名称:",
   "Import": "导入",
-  "Custom presets are not built yet": "自定义预设尚未实现",
   "Auto Update the Output Maximum": "自动更新输出最大值",
   "Increase Output (up)": "增大输出 (向上)",
   "Scale outputs that peak under 100% up to 100%": "将峰值低于 100% 的输出放大到 100%",
@@ -1902,5 +1901,9 @@
   "Pick the first bone of each set, two sets or more.": "选取每组的第一根骨骼，至少两组。",
   "The sets' first bones must share one parent.": "各组的第一根骨骼必须有同一个父级。",
   "A bone of these sets is in a switch already.": "这些组中的某根骨骼已在一个切换中。",
-  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "链中有些骨骼处于关键帧之间，没有旋转。请将参数移到关键帧上。"
+  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "链中有些骨骼处于关键帧之间，没有旋转。请将参数移到关键帧上。",
+  "Add preset": "添加预设",
+  "Rename preset": "重命名预设",
+  "Delete preset": "删除预设",
+  "Delete the preset \"{name}\"?": "删除预设“{name}”？"
 }

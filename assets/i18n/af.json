@@ -120,7 +120,6 @@
   "Pendulum preview": "Slingervoorskou",
   "Name:": "Naam:",
   "Import": "Voer in",
-  "Custom presets are not built yet": "Eie voorinstellings is nog nie gebou nie",
   "Auto Update the Output Maximum": "Werk uitsetmaksimum outomaties by",
   "Increase Output (up)": "Verhoog uitset (op)",
   "Scale outputs that peak under 100% up to 100%": "Skaal uitsette wat onder 100% piek op na 100%",
@@ -1902,5 +1901,9 @@
   "Pick the first bone of each set, two sets or more.": "Kies die eerste been van elke stel, twee stelle of meer.",
   "The sets' first bones must share one parent.": "Die stelle se eerste bene moet een ouer deel.",
   "A bone of these sets is in a switch already.": "'n Been van hierdie stelle is reeds in 'n skakelaar.",
-  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "Sommige bene van die ketting is tussen sleutels en het nie gedraai nie. Skuif die parameters op 'n sleutel."
+  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "Sommige bene van die ketting is tussen sleutels en het nie gedraai nie. Skuif die parameters op 'n sleutel.",
+  "Add preset": "Voorinstelling byvoeg",
+  "Rename preset": "Voorinstelling hernoem",
+  "Delete preset": "Voorinstelling skrap",
+  "Delete the preset \"{name}\"?": "Skrap die voorinstelling \"{name}\"?"
 }

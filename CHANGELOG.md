@@ -74,6 +74,14 @@
   Cubism Editor writes, so files open in either app. Controllers put
   themselves back after the model changes; ones whose mesh is gone show
   grayed.
+- **Physics presets of your own.** The Preset boxes in Physics Settings
+  now work. Under Input settings, Add… keeps a group's inputs and their
+  normalization under a name; under Physics model settings it keeps the
+  pendulum (each node's place, mobility, delay, acceleration and radius).
+  Pick one in Name and Import puts it on the group open now, on any
+  model; Overwrite Save, Rename… and Delete change the picked one. Head,
+  Torso and Chest input stay as built-in input presets. Presets are kept
+  in `physics-presets.json` in the config folder.
 - **Keys on several parameters at once** (#84). Ctrl or Shift click
   parameters in the Parameters palette, then the key buttons (••+, •••+,
   •+, •−, unbind), the Modeling menu and their shortcuts work on all of
