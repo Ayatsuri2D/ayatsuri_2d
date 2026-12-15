@@ -1905,5 +1905,7 @@
   "Add preset": "プリセットを追加",
   "Rename preset": "プリセット名を変更",
   "Delete preset": "プリセットを削除",
-  "Delete the preset \"{name}\"?": "プリセット「{name}」を削除しますか？"
+  "Delete the preset \"{name}\"?": "プリセット「{name}」を削除しますか？",
+  "Show all bones": "すべてのボーンを表示",
+  "Off: only the selected mesh's bones and the picked chains show": "オフ: 選択中のメッシュのボーンと選んだチェーンだけを表示"
 }

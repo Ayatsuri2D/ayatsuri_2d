@@ -940,6 +940,7 @@ impl EditorUi {
             crate::i18n::tr("Bones"),
             "Drag on the canvas to draw a bone from its joint to its tip. Start the drag on any bone's tip or joint dot to begin there and draw a child of that bone, and keep going for a chain. A bone drawn elsewhere goes under the selected warp or rotation deformer, or at the top. Click a bone to pick it; Ctrl or Shift+click picks more.\n\nWith the arrow, drag a bone to turn it and its joint to move it, in the keyform the parameters sit on. Settings > Experimental > Bones turns these tools off.",
         );
+        self.td_show_all_bones(ui);
         let Some(s) = &mut self.session else { return };
         let model = s.puppet.model();
         let mesh = self.bones.mesh_index(model);
@@ -1100,6 +1101,18 @@ impl EditorUi {
         }
     }
 
+    /// Off, the Bone tool shows only the bones of the selected meshes and
+    /// Weight Paint those of the mesh it paints (plus the picked chains).
+    fn td_show_all_bones(&mut self, ui: &mut Ui) {
+        grid(ui, "td-bones-show", |ui| {
+            row(ui, crate::i18n::tr("Show all bones"), |ui| {
+                ui.checkbox(&mut self.tool_opts.bones.show_all, "").on_hover_text(crate::i18n::tr(
+                    "Off: only the selected mesh's bones and the picked chains show",
+                ));
+            });
+        });
+    }
+
     fn td_weights(&mut self, ui: &mut Ui) {
         use ayatsuri_core::bone_edit::WeightBrush;
         section(
@@ -1107,6 +1120,7 @@ impl EditorUi {
             crate::i18n::tr("Weight Paint"),
             "Select the mesh, then pick the bone to paint here or click it on the canvas. Red is all of the bone's weight, blue none. Add and Subtract raise and lower it, Smooth evens it out with the points around, Replace moves it toward Value.\n\nAfter each stroke every point's weights add up again: what one bone gains the others lose. A point with only this bone keeps what was painted, the rest following the mesh's parent deformer. One stroke is one undo step.",
         );
+        self.td_show_all_bones(ui);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (brush, glyph, tip) in [

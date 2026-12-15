@@ -1905,5 +1905,7 @@
   "Add preset": "添加预设",
   "Rename preset": "重命名预设",
   "Delete preset": "删除预设",
-  "Delete the preset \"{name}\"?": "删除预设“{name}”？"
+  "Delete the preset \"{name}\"?": "删除预设“{name}”？",
+  "Show all bones": "显示所有骨骼",
+  "Off: only the selected mesh's bones and the picked chains show": "关闭：只显示所选网格的骨骼和已选的骨骼链"
 }

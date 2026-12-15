@@ -107,6 +107,15 @@
   whose points sit where this one's would mirror, and it must be keyed on
   the same parameters. An object across the axis still mirrors onto
   itself, as before (#70).
+- **Only the bones being worked on show (#89).** Bones of objects on
+  top of each other no longer pile up. With bones picked, only their
+  chains show; with a mesh selected, only its bones (their weights, the
+  bone it hangs from, its `<mesh>_bones` folder); Weight Paint shows the
+  bones of the mesh it paints. With nothing selected the arrow shows the
+  bones of the mesh under the pointer and the Bone tool shows them all.
+  While bones are picked the other bones dim (still clickable) and the
+  picked ones draw on top. Esc lets go of the picked bones. Tick Show all bones in Tool Details
+  (Bone and Weight Paint) to see every bone anyway.
 
 ### Fixed
 

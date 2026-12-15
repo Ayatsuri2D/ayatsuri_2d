@@ -1356,20 +1356,60 @@ impl EditorUi {
                 Some(Sel::Mesh(m)) => Some(m),
                 _ => None,
             };
+            // Esc lets go of picked bones, so the bones they hid come back
+            if !self.bones.pick.is_empty()
+                && self.deformer_dialog.is_none()
+                && ui.ctx().memory(|m| m.focused().is_none())
+                && ui.ctx().input(|i| i.key_pressed(egui::Key::Escape))
+            {
+                self.bones.drop_multi(s);
+                self.bones.pick.clear();
+                if matches!(self.selected, Some(Sel::Deformer(d)) if s.puppet.model().deformers.get(d).is_some_and(|x| x.kind.is_bone()))
+                {
+                    self.selected = None;
+                }
+            }
             let group = def_group(self.selected, &self.def_pick);
             let nothing = self.selected.is_none();
             self.bones.follow(s.puppet.model(), nothing, sel_mesh, sel_def, &group);
             let mut segs = bones::segments(s, bview);
-            // the Bone and Weight Paint tools show every bone; elsewhere only
-            // the picked chains show, as deformers do, and a mesh's bones
-            // show while it is picked or under the pointer
-            if !matches!(self.tool, Tool::Bone | Tool::WeightPaint) {
-                let model = s.puppet.model();
-                let meshes: Vec<usize> =
-                    sel_mesh.into_iter().chain(self.bones.hover_mesh.take()).collect();
+            // Only the bones being worked on show, so chains of objects on
+            // top of each other do not pile up (#89): with bones picked,
+            // just their chains; else the selected meshes' bones (Weight
+            // Paint: the mesh it paints), or with nothing selected the
+            // mesh under the pointer. The Bone and Weight Paint tools show
+            // every bone when there is nothing to scope to, and Show all
+            // bones in Tool Details shows them all anyway.
+            let model = s.puppet.model();
+            let bone_tool = matches!(self.tool, Tool::Bone | Tool::WeightPaint);
+            let hover_mesh = self.bones.hover_mesh.take();
+            let mut picked = self.bones.bones(model);
+            if self.tool == Tool::WeightPaint {
+                picked.extend(self.bones.active);
+            }
+            let meshes: Vec<usize> = if !picked.is_empty() {
+                Vec::new()
+            } else {
+                match self.tool {
+                    Tool::Bone => {
+                        let mut v: Vec<usize> = self
+                            .multi_sel
+                            .iter()
+                            .copied()
+                            .filter(|&m| m < model.art_meshes.len())
+                            .collect();
+                        v.extend(sel_mesh.filter(|m| !v.contains(m)));
+                        v
+                    }
+                    Tool::WeightPaint => self.bones.mesh_index(model).into_iter().collect(),
+                    _ => sel_mesh.or(hover_mesh).into_iter().collect(),
+                }
+            };
+            let show_all = self.tool_opts.bones.show_all
+                || (bone_tool && picked.is_empty() && meshes.is_empty());
+            if !show_all {
                 // the chains filed in a mesh's own folder ("<mesh>_bones")
                 // show with it too, before any weights tie them to it
-                let mut picked = self.bones.bones(model);
                 for &mi in &meshes {
                     let folder = format!("{}_bones", s.mesh_name(mi));
                     if let Some(f) = s.bone_folders.iter().find(|f| f.name == folder) {
