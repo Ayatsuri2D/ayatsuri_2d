@@ -1905,5 +1905,7 @@
   "Add preset": "Voorinstelling byvoeg",
   "Rename preset": "Voorinstelling hernoem",
   "Delete preset": "Voorinstelling skrap",
-  "Delete the preset \"{name}\"?": "Skrap die voorinstelling \"{name}\"?"
+  "Delete the preset \"{name}\"?": "Skrap die voorinstelling \"{name}\"?",
+  "Show all bones": "Wys alle bene",
+  "Off: only the selected mesh's bones and the picked chains show": "Af: net die gekose maas se bene en die gekose kettings wys"
 }

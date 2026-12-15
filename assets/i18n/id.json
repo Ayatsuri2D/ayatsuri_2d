@@ -1905,5 +1905,7 @@
   "Add preset": "Tambah preset",
   "Rename preset": "Ganti nama preset",
   "Delete preset": "Hapus preset",
-  "Delete the preset \"{name}\"?": "Hapus preset \"{name}\"?"
+  "Delete the preset \"{name}\"?": "Hapus preset \"{name}\"?",
+  "Show all bones": "Tampilkan semua tulang",
+  "Off: only the selected mesh's bones and the picked chains show": "Mati: hanya tulang mesh yang dipilih dan rantai yang dipilih yang tampil"
 }

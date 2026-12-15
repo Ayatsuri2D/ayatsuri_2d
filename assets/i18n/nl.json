@@ -1905,5 +1905,7 @@
   "Add preset": "Voorinstelling toevoegen",
   "Rename preset": "Voorinstelling hernoemen",
   "Delete preset": "Voorinstelling verwijderen",
-  "Delete the preset \"{name}\"?": "Voorinstelling \"{name}\" verwijderen?"
+  "Delete the preset \"{name}\"?": "Voorinstelling \"{name}\" verwijderen?",
+  "Show all bones": "Alle botten tonen",
+  "Off: only the selected mesh's bones and the picked chains show": "Uit: alleen de botten van de geselecteerde mesh en de gekozen ketens zijn zichtbaar"
 }

@@ -1905,5 +1905,7 @@
   "Add preset": "프리셋 추가",
   "Rename preset": "프리셋 이름 변경",
   "Delete preset": "프리셋 삭제",
-  "Delete the preset \"{name}\"?": "프리셋 \"{name}\"을(를) 삭제할까요?"
+  "Delete the preset \"{name}\"?": "프리셋 \"{name}\"을(를) 삭제할까요?",
+  "Show all bones": "모든 본 표시",
+  "Off: only the selected mesh's bones and the picked chains show": "끄기: 선택한 메시의 본과 고른 체인만 표시"
 }

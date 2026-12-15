@@ -46,6 +46,9 @@ pub(super) struct BoneOpts {
     /// How many bones Auto IK and a Target bend: 0 for up to the first
     /// chain root.
     pub(super) ik_chain: usize,
+    /// The Bone and Weight Paint tools show every bone, not only those of
+    /// the selected mesh.
+    pub(super) show_all: bool,
 }
 
 impl Default for BoneOpts {
@@ -58,6 +61,7 @@ impl Default for BoneOpts {
             value: 1.0,
             auto_ik: false,
             ik_chain: 0,
+            show_all: false,
         }
     }
 }
@@ -282,6 +286,9 @@ fn bone_shape(vp: &Painter, a: Pos2, b: Pos2, color: Color32, strong: bool) {
     vp.circle_stroke(a, 3.5, Stroke::new(1.4, color));
 }
 
+/// How strongly the bones that are not picked draw while some are.
+const DIMMED: f32 = 0.25;
+
 /// Every shown bone, the picked ones in the accent.
 pub(super) fn draw_bones(
     vp: &Painter,
@@ -290,9 +297,20 @@ pub(super) fn draw_bones(
     hover: Option<usize>,
     color: Color32,
 ) {
-    for &(d, a, b) in segs {
+    // with bones picked the rest dim, still there to click, and the picked
+    // ones draw last so a bone under them never covers them (#89)
+    let dim = !picked.is_empty();
+    let rest = segs.iter().filter(|g| !picked.contains(&g.0));
+    let front = segs.iter().filter(|g| picked.contains(&g.0));
+    for &(d, a, b) in rest.chain(front) {
         let on = picked.contains(&d);
-        let col = if on || hover == Some(d) { theme::pal().accent } else { color };
+        let col = if on || hover == Some(d) {
+            theme::pal().accent
+        } else if dim {
+            color.gamma_multiply(DIMMED)
+        } else {
+            color
+        };
         bone_shape(vp, a, b, col, on);
     }
 }
