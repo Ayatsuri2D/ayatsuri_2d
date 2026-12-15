@@ -71,7 +71,12 @@ impl EditorUi {
             .as_ref()
             .is_some_and(|s| s.addr.port() == port || self.prefs.api_port == 0);
         if want && self.api.server.is_none() && self.api.failed.is_none() {
-            match Server::start(port, self.prefs.api_remote, self.prefs.api_clients.clone()) {
+            match Server::start(
+                port,
+                self.prefs.api_remote,
+                self.prefs.api_clients.clone(),
+                Some(ctx.clone()),
+            ) {
                 Ok(s) => self.api.server = Some(s),
                 Err(e) => {
                     log::error!("Ayatsuri API could not listen on port {port}: {e}");
@@ -140,6 +145,9 @@ impl EditorUi {
         let mut model_changed = false;
         let n = s.puppet.model().parameters.len();
         let key = uid_of(&s.name, &path, n);
+        // the id clients hold leaves the parameter count out, so adding a
+        // parameter does not turn VTube Studio's stream into InvalidModel
+        let uid = uid_of(&s.name, &path, 0);
         {
             let mut snap = lock(&shared.snap);
             snap.edit_mode = mode;
@@ -185,8 +193,8 @@ impl EditorUi {
                 for (i, p) in s.puppet.model().parameters.iter().enumerate() {
                     self.api.index.insert(p.id.clone(), i);
                 }
-                snap.model_uid = Some(key.to_string());
-                snap.document_uid = (key ^ 0x5a5a).to_string();
+                snap.model_uid = Some(uid.to_string());
+                snap.document_uid = (uid ^ 0x5a5a).to_string();
                 snap.file_path = path;
             }
             snap.values.clear();
@@ -230,6 +238,11 @@ impl EditorUi {
         }
         if changed {
             s.dirty = true;
+        }
+        // come back when the held values lapse, so they are put back even
+        // if the app stops sending and nothing else wakes the editor
+        if !ov.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f32(OVERRIDE_LIFE_SECS));
         }
     }
 
