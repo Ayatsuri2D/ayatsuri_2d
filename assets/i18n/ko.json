@@ -120,7 +120,6 @@
   "Pendulum preview": "진자 미리보기",
   "Name:": "이름:",
   "Import": "가져오기",
-  "Custom presets are not built yet": "사용자 프리셋은 아직 구현되지 않았습니다",
   "Auto Update the Output Maximum": "출력 최대값 자동 갱신",
   "Increase Output (up)": "출력 증가 (위)",
   "Scale outputs that peak under 100% up to 100%": "100% 미만에서 정점인 출력을 100%까지 확대",
@@ -1902,5 +1901,9 @@
   "Pick the first bone of each set, two sets or more.": "각 세트의 첫 본을 고르세요(두 세트 이상).",
   "The sets' first bones must share one parent.": "세트들의 첫 본은 같은 부모를 가져야 합니다.",
   "A bone of these sets is in a switch already.": "이 세트들의 본이 이미 스위치에 들어 있습니다.",
-  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "체인의 일부 본이 키 사이에 있어 돌아가지 않았습니다. 파라미터를 키 위로 옮기세요."
+  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "체인의 일부 본이 키 사이에 있어 돌아가지 않았습니다. 파라미터를 키 위로 옮기세요.",
+  "Add preset": "프리셋 추가",
+  "Rename preset": "프리셋 이름 변경",
+  "Delete preset": "프리셋 삭제",
+  "Delete the preset \"{name}\"?": "프리셋 \"{name}\"을(를) 삭제할까요?"
 }

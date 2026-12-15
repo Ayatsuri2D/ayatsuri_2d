@@ -120,7 +120,6 @@
   "Pendulum preview": "振り子プレビュー",
   "Name:": "名前:",
   "Import": "インポート",
-  "Custom presets are not built yet": "カスタムプリセットは未実装です",
   "Auto Update the Output Maximum": "出力最大値を自動更新",
   "Increase Output (up)": "出力を拡大（上）",
   "Scale outputs that peak under 100% up to 100%": "ピークが100%未満の出力を100%まで拡大",
@@ -1902,5 +1901,9 @@
   "Pick the first bone of each set, two sets or more.": "各セットの最初のボーンを選んでください(2セット以上)。",
   "The sets' first bones must share one parent.": "各セットの最初のボーンは同じ親を持つ必要があります。",
   "A bone of these sets is in a switch already.": "これらのセットのボーンはすでにスイッチに入っています。",
-  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "チェーンの一部のボーンはキーの間にあるため回りませんでした。パラメータをキーの上に移動してください。"
+  "Some bones of the chain are between keys and did not turn. Move the parameters onto a key.": "チェーンの一部のボーンはキーの間にあるため回りませんでした。パラメータをキーの上に移動してください。",
+  "Add preset": "プリセットを追加",
+  "Rename preset": "プリセット名を変更",
+  "Delete preset": "プリセットを削除",
+  "Delete the preset \"{name}\"?": "プリセット「{name}」を削除しますか？"
 }

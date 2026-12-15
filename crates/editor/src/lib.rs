@@ -31,6 +31,7 @@ mod mixer;
 mod model_diff;
 mod panels;
 mod pen;
+mod physics_presets;
 mod point_edit;
 mod prefs;
 #[cfg(target_os = "linux")]

@@ -46,6 +46,21 @@ pub(super) struct PhysPage {
     pub(super) pl_playing: bool,
     pub(super) pl_loop: bool,
     pub(super) pl_time: f32,
+    /// Presets of your own, read from the config folder on first use.
+    presets: Option<crate::physics_presets::Presets>,
+    /// The pendulum preset picked in Physics model settings.
+    pend_pick: Option<usize>,
+    /// A preset waiting for a name or a yes: which list, what, the name.
+    preset_ask: Option<(PresetKind, PresetAsk, String)>,
+}
+
+use crate::physics_presets::Kind as PresetKind;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PresetAsk {
+    Add,
+    Rename(usize),
+    Delete(usize),
 }
 
 impl Default for PhysPage {
@@ -71,6 +86,9 @@ impl Default for PhysPage {
             pl_playing: false,
             pl_loop: true,
             pl_time: 0.0,
+            presets: None,
+            pend_pick: None,
+            preset_ask: None,
         }
     }
 }
@@ -1074,38 +1092,7 @@ impl EditorUi {
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 group_box(ui, crate::i18n::tr("Preset"), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(crate::i18n::tr("Name:"));
-                        let names = [
-                            crate::i18n::tr("Head input"),
-                            crate::i18n::tr("Torso input"),
-                            crate::i18n::tr("Chest input"),
-                        ];
-                        egui::ComboBox::from_id_salt("phys-in-preset")
-                            .selected_text(
-                                names
-                                    .get(self.phys_preset)
-                                    .copied()
-                                    .unwrap_or(crate::i18n::tr("Head input")),
-                            )
-                            .width(110.0)
-                            .show_ui(ui, |ui| {
-                                for (i, n) in names.iter().enumerate() {
-                                    ui.selectable_value(&mut self.phys_preset, i, *n);
-                                }
-                            });
-                        if ui.button(crate::i18n::tr("Import")).clicked() {
-                            g.inputs = input_preset(self.phys_preset);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        for b in ["Add…", "Overwrite Save", "Rename…", "Delete"] {
-                            ui.add_enabled(false, egui::Button::new(crate::i18n::tr(b)))
-                                .on_disabled_hover_text(crate::i18n::tr(
-                                    "Custom presets are not built yet",
-                                ));
-                        }
-                    });
+                    self.preset_rows(ui, g, PresetKind::Input);
                 });
                 ui.add_space(4.0);
                 group_box(ui, crate::i18n::tr("Normalization of input"), |ui| {
@@ -1381,26 +1368,170 @@ impl EditorUi {
         reset
     }
 
-    fn physics_model(&mut self, ui: &mut Ui, g: &mut PhysicsGroup) {
-        group_box(ui, crate::i18n::tr("Preset"), |ui| {
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::tr("Name:"));
-                ui.add_enabled_ui(false, |ui| {
-                    egui::ComboBox::from_id_salt("phys-model-preset")
-                        .selected_text("")
-                        .width(110.0)
-                        .show_ui(ui, |_| {});
-                    let _ = ui.button(crate::i18n::tr("Import"));
+    /// The Name box, Import, and Add / Overwrite Save / Rename / Delete of
+    /// one preset list. Input presets list Cubism's three stock ones first;
+    /// those can be imported but not changed.
+    fn preset_rows(&mut self, ui: &mut Ui, g: &mut PhysicsGroup, kind: PresetKind) {
+        const STOCK: usize = 3;
+        let presets =
+            self.phys_page.presets.get_or_insert_with(crate::physics_presets::Presets::load);
+        let own = presets.names(kind);
+        let stock: Vec<String> = match kind {
+            PresetKind::Input => vec![
+                crate::i18n::tr("Head input").to_string(),
+                crate::i18n::tr("Torso input").to_string(),
+                crate::i18n::tr("Chest input").to_string(),
+            ],
+            PresetKind::Pendulum => Vec::new(),
+        };
+        let names: Vec<String> = stock.iter().cloned().chain(own.iter().cloned()).collect();
+        let mut pick = match kind {
+            PresetKind::Input => Some(self.phys_preset),
+            PresetKind::Pendulum => self.phys_page.pend_pick.map(|i| i + stock.len()),
+        }
+        .filter(|&i| i < names.len());
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::tr("Name:"));
+            egui::ComboBox::from_id_salt(("phys-preset", kind == PresetKind::Input))
+                .selected_text(pick.and_then(|i| names.get(i)).cloned().unwrap_or_default())
+                .width(110.0)
+                .show_ui(ui, |ui| {
+                    for (i, n) in names.iter().enumerate() {
+                        if ui.selectable_label(pick == Some(i), n).clicked() {
+                            pick = Some(i);
+                        }
+                    }
                 });
-            });
+            if ui
+                .add_enabled(pick.is_some(), egui::Button::new(crate::i18n::tr("Import")))
+                .clicked()
+                && let Some(i) = pick
+            {
+                match kind {
+                    PresetKind::Input if i < STOCK => g.inputs = input_preset(i),
+                    PresetKind::Input => {
+                        if let Some(p) = presets.inputs.get(i - STOCK) {
+                            p.apply(g);
+                        }
+                    }
+                    PresetKind::Pendulum => {
+                        if let Some(p) = presets.pendulums.get(i) {
+                            p.apply(g);
+                        }
+                    }
+                }
+            }
+        });
+        // the picked preset of your own, if it is one
+        let mine = pick
+            .and_then(|i| i.checked_sub(stock.len()))
+            .and_then(|i| own.get(i).map(|n| (i, n.clone())));
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::tr("Add…")).clicked() {
+                self.phys_page.preset_ask = Some((kind, PresetAsk::Add, String::new()));
+            }
+            let has = mine.is_some();
+            if ui.add_enabled(has, egui::Button::new(crate::i18n::tr("Overwrite Save"))).clicked()
+                && let Some((_, n)) = mine.clone()
+            {
+                presets.put(kind, &n, g);
+                if let Err(e) = presets.save() {
+                    log::warn!("physics presets: {e}");
+                }
+            }
+            if ui.add_enabled(has, egui::Button::new(crate::i18n::tr("Rename…"))).clicked()
+                && let Some((i, n)) = mine.clone()
+            {
+                self.phys_page.preset_ask = Some((kind, PresetAsk::Rename(i), n));
+            }
+            if ui.add_enabled(has, egui::Button::new(crate::i18n::tr("Delete"))).clicked()
+                && let Some((i, n)) = mine.clone()
+            {
+                self.phys_page.preset_ask = Some((kind, PresetAsk::Delete(i), n));
+            }
+        });
+        match kind {
+            PresetKind::Input => self.phys_preset = pick.unwrap_or(0),
+            PresetKind::Pendulum => self.phys_page.pend_pick = mine.map(|(i, _)| i),
+        }
+        // the name or yes the buttons above asked for
+        let Some((ask_kind, ask, mut name)) = self.phys_page.preset_ask.clone() else { return };
+        if ask_kind != kind {
+            return;
+        }
+        let title = match ask {
+            PresetAsk::Add => crate::i18n::tr("Add preset"),
+            PresetAsk::Rename(_) => crate::i18n::tr("Rename preset"),
+            PresetAsk::Delete(_) => crate::i18n::tr("Delete preset"),
+        };
+        let mut open = true;
+        let mut done = None;
+        crate::windows::Dialog::new(title).open(&mut open).width(300.0).show(ui.ctx(), |ui| {
+            if let PresetAsk::Delete(_) = ask {
+                ui.label(crate::i18n::trf("Delete the preset \"{name}\"?", &[("name", &name)]));
+            } else {
+                ui.label(crate::i18n::tr("Name:"));
+                let r = ui.text_edit_singleline(&mut name);
+                if !r.has_focus() && !r.lost_focus() {
+                    r.request_focus();
+                }
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    done = Some(true);
+                }
+            }
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                for b in ["Add…", "Overwrite Save", "Rename…", "Delete"] {
-                    ui.add_enabled(false, egui::Button::new(crate::i18n::tr(b)))
-                        .on_disabled_hover_text(crate::i18n::tr(
-                            "Custom presets are not built yet",
-                        ));
+                let ok = match ask {
+                    PresetAsk::Delete(_) => crate::i18n::tr("Delete"),
+                    _ => crate::i18n::tr("OK"),
+                };
+                if ui.button(ok).clicked() {
+                    done = Some(true);
+                }
+                if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                    done = Some(false);
                 }
             });
+        });
+        if !open || done == Some(false) {
+            self.phys_page.preset_ask = None;
+            return;
+        }
+        if done != Some(true) {
+            if let Some(a) = &mut self.phys_page.preset_ask {
+                a.2 = name;
+            }
+            return;
+        }
+        let name = name.trim().to_string();
+        if name.is_empty() && !matches!(ask, PresetAsk::Delete(_)) {
+            return;
+        }
+        let Some(presets) = self.phys_page.presets.as_mut() else { return };
+        let picked = match ask {
+            PresetAsk::Add => Some(presets.put(kind, &name, g)),
+            PresetAsk::Rename(i) => {
+                presets.rename(kind, i, &name);
+                Some(i)
+            }
+            PresetAsk::Delete(i) => {
+                presets.remove(kind, i);
+                None
+            }
+        };
+        if let Err(e) = presets.save() {
+            log::warn!("physics presets: {e}");
+        }
+        match kind {
+            PresetKind::Input => self.phys_preset = picked.map_or(0, |i| i + STOCK),
+            PresetKind::Pendulum => self.phys_page.pend_pick = picked,
+        }
+        self.phys_page.preset_ask = None;
+    }
+
+    fn physics_model(&mut self, ui: &mut Ui, g: &mut PhysicsGroup) {
+        group_box(ui, crate::i18n::tr("Preset"), |ui| {
+            self.preset_rows(ui, g, PresetKind::Pendulum);
         });
         ui.add_space(4.0);
         group_box(ui, crate::i18n::tr("Pendulum settings"), |ui| {
