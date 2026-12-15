@@ -36,6 +36,8 @@ pub(crate) struct ApiState {
     /// Messages per second, measured once a second.
     pub(crate) win_rate: (f32, f32),
     pub(crate) win_rate_mark: Option<(Instant, u64, u64)>,
+    /// The connection the Allow prompt last flagged on the taskbar.
+    flagged: Option<String>,
 }
 
 /// The port the preferences ask for.
@@ -415,8 +417,16 @@ impl EditorUi {
             lock(&shared.asks).retain(|t| t != &token);
             return;
         };
+        // the asking app is usually in front (VTube Studio), so flag the
+        // editor on the taskbar once per request
+        if self.api.flagged.as_ref() != Some(&token) {
+            self.api.flagged = Some(token.clone());
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
         let mut answer: Option<bool> = None;
-        crate::windows::Dialog::new(crate::i18n::tr("Allow connection")).width(360.0).show(ctx, |ui| {
+        crate::windows::Dialog::new(crate::i18n::tr("Allow connection")).width(360.0).top().show(ctx, |ui| {
             ui.label(RichText::new(&client.name).strong().size(14.0));
             ui.label(crate::i18n::tr("wants to connect to the Ayatsuri API. It will be able to read and drive this model's parameters."));
             if !client.path.is_empty() {

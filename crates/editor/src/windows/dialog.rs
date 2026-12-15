@@ -34,11 +34,21 @@ pub(crate) struct Dialog<'a> {
     /// A tool panel shown beside work in progress (Edit Mesh): it does not
     /// count as an open dialog, so single-key shortcuts keep working.
     panel: bool,
+    /// Drawn above every other window, for a question that must be seen.
+    top: bool,
 }
 
 impl<'a> Dialog<'a> {
     pub(crate) fn new(title: impl Into<String>) -> Self {
-        Self { title: title.into(), open: None, width: 340.0, at: None, resize: None, panel: false }
+        Self {
+            title: title.into(),
+            open: None,
+            width: 340.0,
+            at: None,
+            resize: None,
+            panel: false,
+            top: false,
+        }
     }
 
     /// Shows the close button and Esc, both clearing the flag.
@@ -66,6 +76,12 @@ impl<'a> Dialog<'a> {
         self
     }
 
+    /// Above every other window, so an open palette or dialog cannot
+    /// hide it.
+    pub(crate) fn top(mut self) -> Self {
+        self.top = true;
+        self
+    }
     /// Where the dialog's centre starts, instead of the window centre.
     pub(crate) fn at(mut self, centre: Pos2) -> Self {
         self.at = Some(centre);
@@ -73,7 +89,7 @@ impl<'a> Dialog<'a> {
     }
 
     pub(crate) fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-        let Dialog { title, open, width, at, resize, panel } = self;
+        let Dialog { title, open, width, at, resize, panel, top } = self;
         if open.as_deref() == Some(&false) {
             return None;
         }
@@ -107,6 +123,9 @@ impl<'a> Dialog<'a> {
             }
             None => window.resizable(false).pivot(Align2::CENTER_CENTER),
         };
+        if top {
+            window = window.order(egui::Order::Foreground);
+        }
         let out = window.show(ctx, |ui| {
             let width = if resize.is_some() { ui.available_width() } else { width };
             ui.set_width(width);
