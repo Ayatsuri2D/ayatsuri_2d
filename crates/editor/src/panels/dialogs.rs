@@ -101,6 +101,7 @@ impl EditorUi {
                     self.selected = None;
                     self.multi_sel.clear();
                     self.sel_param = None;
+                    self.restore_folds(None);
                     log::info!("new model created");
                 }
                 Err(e) => log::error!("new model: {e}"),

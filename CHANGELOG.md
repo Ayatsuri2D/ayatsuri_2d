@@ -118,6 +118,12 @@
   picked ones draw on top. Esc lets go of the picked bones. Tick Show all bones in Tool Details
   (Bone and Weight Paint) to see every bone anyway.
 
+- **Folds are remembered (#90).** Folded deformers and parts, and closed
+  parameter and bone folders, come back folded the next time the model
+  opens. They are kept per file in the app (`fold-state.json` in the
+  config folder), not in the model, so a model you share opens
+  unfolded for others.
+
 ### Fixed
 
 - **Moving several deformers at once scrambled the tree (#91).** With

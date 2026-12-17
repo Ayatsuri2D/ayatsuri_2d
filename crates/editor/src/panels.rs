@@ -18,6 +18,8 @@ mod bone_palette;
 mod bones;
 mod deformer_dialog;
 mod deformers_panel;
+mod folds;
+use folds::FoldMemory;
 mod dialogs;
 mod dock_panels;
 mod edit_actions;
@@ -663,6 +665,9 @@ pub struct EditorUi {
     last_autosave: std::time::Instant,
     /// Folded folders in the Parts palette.
     part_collapsed: std::collections::HashSet<usize>,
+    /// Palette folds kept per model file (#90): the file they are kept
+    /// for, the folds as last written, and the store, read on first use.
+    folds: FoldMemory,
     /// The Parts palette's eye column, with its drag painting.
     part_eyes: eye_paint::EyePaint,
     /// The Deformer palette's eye column, with its drag painting.
@@ -1958,6 +1963,7 @@ impl Default for EditorUi {
             mesh_locked: std::collections::HashSet::new(),
 
             part_collapsed: std::collections::HashSet::new(),
+            folds: FoldMemory::default(),
             part_eyes: eye_paint::EyePaint::new("parts"),
             def_eyes: eye_paint::EyePaint::new("deformers"),
             crash: None,
