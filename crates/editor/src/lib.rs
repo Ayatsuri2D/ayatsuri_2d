@@ -21,6 +21,7 @@ mod doro;
 mod export;
 mod expressions;
 mod ffmpeg;
+mod fold_state;
 mod gpu_frames;
 mod gpu_view;
 pub(crate) mod i18n;

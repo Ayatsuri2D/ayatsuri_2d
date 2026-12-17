@@ -256,6 +256,7 @@ impl EditorUi {
     /// Collect finished background work: a picked file starts loading, a
     /// loaded model becomes the session.
     pub(super) fn poll_background(&mut self, ctx: &egui::Context) {
+        self.keep_folds();
         self.poll_export(ctx);
         let answered = match &self.dialog_pick {
             Some((_, rx)) => match rx.try_recv() {
@@ -302,6 +303,8 @@ impl EditorUi {
                         "psd" | "kra" | "clip" | "png" | "jpg" | "jpeg"
                     )
                 });
+                // a recovery copy is not the model's file: its folds are not kept
+                let opened = (self.recovering.as_ref() != Some(&path)).then(|| path.clone());
                 if self.recovering.as_ref() == Some(&path) {
                     // recovered work is unsaved work: no file of its own, not
                     // a recent; its autosave takes over from the copy
@@ -339,6 +342,7 @@ impl EditorUi {
                 self.selected = None;
                 self.view_zoom = 1.0;
                 self.view_pan = Vec2::ZERO;
+                self.restore_folds(opened);
                 if fresh {
                     self.template_dlg = Some(TemplateDlg::apply(true));
                 }
