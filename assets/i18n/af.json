@@ -1907,5 +1907,8 @@
   "Delete preset": "Voorinstelling skrap",
   "Delete the preset \"{name}\"?": "Skrap die voorinstelling \"{name}\"?",
   "Show all bones": "Wys alle bene",
-  "Off: only the selected mesh's bones and the picked chains show": "Af: net die gekose maas se bene en die gekose kettings wys"
+  "Off: only the selected mesh's bones and the picked chains show": "Af: net die gekose maas se bene en die gekose kettings wys",
+  "Replace unsaved settings?": "Vervang ongestoorde instellings?",
+  "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "Hierdie groep se insette is nie as 'n voorafstelling gestoor nie. \"{name}\" vervang hulle.",
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Hierdie groep se slinger is nie as 'n voorafstelling gestoor nie. \"{name}\" vervang dit."
 }

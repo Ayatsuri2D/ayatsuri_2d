@@ -1907,5 +1907,8 @@
   "Delete preset": "プリセットを削除",
   "Delete the preset \"{name}\"?": "プリセット「{name}」を削除しますか？",
   "Show all bones": "すべてのボーンを表示",
-  "Off: only the selected mesh's bones and the picked chains show": "オフ: 選択中のメッシュのボーンと選んだチェーンだけを表示"
+  "Off: only the selected mesh's bones and the picked chains show": "オフ: 選択中のメッシュのボーンと選んだチェーンだけを表示",
+  "Replace unsaved settings?": "未保存の設定を置き換えますか？",
+  "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "このグループの入力はプリセットとして保存されていません。「{name}」で置き換えられます。",
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "このグループの振り子はプリセットとして保存されていません。「{name}」で置き換えられます。"
 }

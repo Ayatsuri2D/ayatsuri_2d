@@ -39,7 +39,23 @@ pub enum Kind {
     Pendulum,
 }
 
+/// Whether two values come out the same once written: the physics types
+/// have no `PartialEq`, and a preset is kept as what it writes anyway.
+pub fn same<T: Serialize>(a: &T, b: &T) -> bool {
+    match (serde_json::to_value(a), serde_json::to_value(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
 impl InputPreset {
+    /// Whether the group holds just what this preset would put on it.
+    pub fn matches(&self, g: &PhysicsGroup) -> bool {
+        same(&self.inputs, &g.inputs)
+            && same(&self.norm_position, &g.norm_position)
+            && same(&self.norm_angle, &g.norm_angle)
+    }
+
     pub fn from_group(name: &str, g: &PhysicsGroup) -> Self {
         Self {
             name: name.to_string(),
@@ -57,6 +73,11 @@ impl InputPreset {
 }
 
 impl PendulumPreset {
+    /// Whether the group's chain is just this preset's.
+    pub fn matches(&self, g: &PhysicsGroup) -> bool {
+        same(&self.nodes, &g.nodes)
+    }
+
     pub fn from_group(name: &str, g: &PhysicsGroup) -> Self {
         Self { name: name.to_string(), nodes: g.nodes.clone() }
     }
@@ -233,5 +254,17 @@ mod tests {
         h.inputs.clear();
         InputPreset::from_group("in", &group(2)).apply(&mut h);
         assert_eq!(h.inputs.len(), 1);
+    }
+
+    #[test]
+    fn a_preset_matches_the_group_it_came_from_until_the_group_changes() {
+        let mut g = group(3);
+        let pend = PendulumPreset::from_group("hair", &g);
+        let input = InputPreset::from_group("head", &g);
+        assert!(pend.matches(&g));
+        assert!(input.matches(&g));
+        g.nodes[1].delay = 0.5;
+        assert!(!pend.matches(&g));
+        assert!(input.matches(&g));
     }
 }

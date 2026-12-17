@@ -1907,5 +1907,8 @@
   "Delete preset": "Hapus preset",
   "Delete the preset \"{name}\"?": "Hapus preset \"{name}\"?",
   "Show all bones": "Tampilkan semua tulang",
-  "Off: only the selected mesh's bones and the picked chains show": "Mati: hanya tulang mesh yang dipilih dan rantai yang dipilih yang tampil"
+  "Off: only the selected mesh's bones and the picked chains show": "Mati: hanya tulang mesh yang dipilih dan rantai yang dipilih yang tampil",
+  "Replace unsaved settings?": "Ganti pengaturan yang belum disimpan?",
+  "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "Input grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya.",
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Pendulum grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya."
 }
