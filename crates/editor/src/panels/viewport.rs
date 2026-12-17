@@ -2082,6 +2082,14 @@ impl EditorUi {
                             }
                             if inp.drag_stopped || !inp.any_down {
                                 let to = moved.get(gp.point).copied().unwrap_or(gp.ptr);
+                                // Mirror Edit on a mesh across the axis: the
+                                // other side bends the mirrored way
+                                let mut offs = offs;
+                                if let Some(ax) = mirror_x
+                                    && point_edit::straddles(&gp.verts, ax, mirror_tol)
+                                {
+                                    point_edit::mirror_moves(&mut offs, &gp.verts, ax, mirror_tol);
+                                }
                                 finish = Some((gp.point, to, offs, std::mem::take(&mut gp.local)));
                             }
                         }
@@ -2113,6 +2121,13 @@ impl EditorUi {
                                 .map(|i| s.puppet.value(i))
                                 .collect();
                             let target = ayatsuri_core::edit::Target::ArtMesh(mi);
+                            // Mirror Edit on a mesh to one side: its twin
+                            // across the axis bends the mirrored way
+                            let twin = mirror_x.and_then(|axis| {
+                                let v =
+                                    mirror_twin::View { axis, tol: mirror_tol, k_unit, to_screen };
+                                mirror_twin::twin_moves(s, target, &offs, &v)
+                            });
                             match ayatsuri_core::keyform::keyform_at(
                                 s.puppet.model(),
                                 target,
@@ -2133,6 +2148,9 @@ impl EditorUi {
                                             "deform path bent {} point(s) of mesh {mi} in keyform {k}",
                                             moves.len()
                                         );
+                                        if let Some(t) = twin {
+                                            mirror_twin::apply(s, t);
+                                        }
                                     }
                                     // the control point stays where it was dropped,
                                     // pinned to the bent mesh
@@ -3541,8 +3559,10 @@ impl EditorUi {
     /// under the brush.
     fn deform_brush_tool(&mut self, ui: &mut Ui, cx: &Scene) {
         use crate::brush::{self, DeformKind};
-        let Scene { view, c, scale, space, resp, .. } = *cx;
+        let Scene { view, c, scale, mirror_x, mirror_tol, space, resp, .. } = *cx;
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
+        // Mirror Edit: a second brush across the axis moves the mirrored way
+        let mirror = |q: Pos2| mirror_x.map(|ax| pos2(2.0 * ax - q.x, q.y));
         let Some(s) = &mut self.session else {
             return;
         };
@@ -3731,14 +3751,28 @@ impl EditorUi {
                         let sel = mask.as_ref().map_or(1.0, |m| m.get(j).copied().unwrap_or(0.0));
                         let t = brush::reach(q - p, r, set.shape, set.angle);
                         let w = brush::falloff(t, hard) * strength * sel;
+                        // each point follows the nearer of the brush and its mirror
+                        let (w, at) = match mirror(p) {
+                            Some(pm) => {
+                                let tm = brush::reach(q - pm, r, set.shape, -set.angle);
+                                let wm = brush::falloff(tm, hard) * strength * sel;
+                                if wm > w { (wm, pm) } else { (w, p) }
+                            }
+                            None => (w, p),
+                        };
                         if w <= 0.0 {
                             continue;
                         }
                         match goal.get(j) {
                             Some(g) => *sh += (*g - q) * (w * brush::RELAX_RATE * dt).min(1.0),
                             None => {
-                                *sh +=
-                                    brush::expand_step(q, p, w, brush::EXPAND_RATE * r * dt, shift);
+                                *sh += brush::expand_step(
+                                    q,
+                                    at,
+                                    w,
+                                    brush::EXPAND_RATE * r * dt,
+                                    shift,
+                                );
                             }
                         }
                     }
@@ -3785,7 +3819,15 @@ impl EditorUi {
                                 mask.as_ref().map_or(1.0, |m| m.get(j).copied().unwrap_or(0.0));
                             let t = brush::reach(p0 + *sh - from, r, set.shape, set.angle);
                             let w = brush::falloff(t, hard) * strength * sel;
-                            if w > 0.0 {
+                            // the mirror brush pushes the mirrored way; each
+                            // point follows the nearer of the two
+                            let wm = mirror(from).map_or(0.0, |fm| {
+                                let tm = brush::reach(p0 + *sh - fm, r, set.shape, -set.angle);
+                                brush::falloff(tm, hard) * strength * sel
+                            });
+                            if wm > w {
+                                *sh += vec2(-delta.x, delta.y) * wm;
+                            } else if w > 0.0 {
                                 *sh += delta * w;
                             }
                         }
@@ -3806,6 +3848,35 @@ impl EditorUi {
                 for (live, _, _, _) in &st.parts {
                     live.restore(&mut s.puppet);
                 }
+                // Mirror Edit across objects: a brushed object on one side
+                // moves its twin on the other (unless the twin was brushed too)
+                let k_unit_twin = 1.0 / (scale * c.pixels_per_unit);
+                let twins: Vec<mirror_twin::Twin> = match mirror_x {
+                    Some(axis) => {
+                        let brushed: Vec<ayatsuri_core::edit::Target> =
+                            st.parts.iter().map(|(live, ..)| twin_target(live.target)).collect();
+                        let v = mirror_twin::View {
+                            axis,
+                            tol: mirror_tol,
+                            k_unit: k_unit_twin,
+                            to_screen,
+                        };
+                        st.parts
+                            .iter()
+                            .filter_map(|(live, _, shifts, _)| {
+                                let moved: Vec<(usize, Vec2)> = shifts
+                                    .iter()
+                                    .copied()
+                                    .enumerate()
+                                    .filter(|(_, d)| d.length_sq() > 1e-6)
+                                    .collect();
+                                mirror_twin::twin_moves(s, twin_target(live.target), &moved, &v)
+                            })
+                            .filter(|t| !brushed.contains(&t.target()))
+                            .collect()
+                    }
+                    None => Vec::new(),
+                };
                 let plan: BrushPlan = st
                     .parts
                     .iter()
@@ -3850,6 +3921,9 @@ impl EditorUi {
                     })
                 {
                     log::debug!("Deform Brush moved {points} point(s)");
+                    for t in twins {
+                        mirror_twin::apply(s, t);
+                    }
                 }
                 s.dirty = true;
             }

@@ -1257,6 +1257,14 @@ enum LiveTarget {
     Warp(usize),
 }
 
+/// The core edit target a live drag's object is.
+fn twin_target(t: LiveTarget) -> ayatsuri_core::edit::Target {
+    match t {
+        LiveTarget::Mesh(m) => ayatsuri_core::edit::Target::ArtMesh(m),
+        LiveTarget::Warp(d) => ayatsuri_core::edit::Target::Deformer(d),
+    }
+}
+
 type BrushPlan = Vec<(LiveTarget, usize, Vec<(usize, f32, f32)>)>;
 
 type StrokePart = (LiveDrag, Vec<Pos2>, Vec<Vec2>, Option<Vec<f32>>);
