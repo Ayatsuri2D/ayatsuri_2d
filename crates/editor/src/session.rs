@@ -2651,21 +2651,24 @@ fn follow_deformer_names(names: &[String], now: &Model, next: &Model) -> Vec<Str
     follow_deformers(names, now, next, String::new())
 }
 
-/// One value per deformer (a name, an eye) beside an edited model. Wrapping
-/// meshes in a new warp inserts it in the middle of the list, so the values
-/// follow the deformer ids; with the count unchanged (Rename) they stay by
-/// index. New deformers get `fill`.
+/// One value per deformer (a name, an eye) beside an edited model. Each
+/// value follows its deformer's id, so inserts, deletes and re-sorts (a
+/// re-parent puts the moved deformer after its new parent, #91) keep it on
+/// the right deformer. A deformer whose id is new keeps the value at its
+/// index when the count is unchanged (Rename changes the id in place);
+/// otherwise it gets `fill`.
 fn follow_deformers<T: Clone>(vals: &[T], now: &Model, next: &Model, fill: T) -> Vec<T> {
-    if now.deformers.len() == next.deformers.len() {
-        let mut out = vals.to_vec();
-        out.resize(next.deformers.len(), fill);
-        return out;
-    }
     let by_id: HashMap<&str, &T> =
         now.deformers.iter().zip(vals).map(|(d, v)| (d.id.as_str(), v)).collect();
+    let same_count = now.deformers.len() == next.deformers.len();
     next.deformers
         .iter()
-        .map(|d| by_id.get(d.id.as_str()).map_or_else(|| fill.clone(), |v| (*v).clone()))
+        .enumerate()
+        .map(|(i, d)| match by_id.get(d.id.as_str()) {
+            Some(v) => (*v).clone(),
+            None if same_count => vals.get(i).cloned().unwrap_or_else(|| fill.clone()),
+            None => fill.clone(),
+        })
         .collect()
 }
 
@@ -3370,6 +3373,18 @@ mod deformer_name_tests {
             &with(&["A", "X"]),
         );
         assert_eq!(out, names(&["Hair", "Face"]));
+    }
+
+    #[test]
+    fn names_follow_their_deformer_when_a_re_parent_re_sorts_the_list() {
+        // #91: a move under a later deformer re-sorts the list with the
+        // count unchanged; the names must go with their deformers
+        let out = follow_deformer_names(
+            &names(&["[HAIR]", "pins", "face"]),
+            &with(&["Hair", "Pins", "Face"]),
+            &with(&["Pins", "Face", "Hair"]),
+        );
+        assert_eq!(out, names(&["pins", "face", "[HAIR]"]));
     }
 
     #[test]
