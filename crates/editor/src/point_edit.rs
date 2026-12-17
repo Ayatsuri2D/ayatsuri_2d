@@ -269,6 +269,20 @@ pub fn mirror_moves(moves: &mut Vec<(usize, Vec2)>, pts: &[Pos2], axis_x: f32, t
     }
 }
 
+/// Mirror Edit with partners known ahead (`pairs`, per point): each moved
+/// point's partner takes the move flipped left to right, unless it moved
+/// itself.
+pub fn mirror_moves_paired(moves: &mut Vec<(usize, Vec2)>, pairs: &[Option<usize>]) {
+    let given: Vec<(usize, Vec2)> = moves.clone();
+    for (i, d) in given {
+        if let Some(&Some(j)) = pairs.get(i)
+            && !moves.iter().any(|(k, _)| *k == j)
+        {
+            moves.push((j, Vec2::new(-d.x, d.y)));
+        }
+    }
+}
+
 /// The point across the vertical axis at `axis_x` from point `i`, within
 /// `tol`; none for a point on the axis itself.
 pub fn mirror_partner(pts: &[Pos2], i: usize, axis_x: f32, tol: f32) -> Option<usize> {

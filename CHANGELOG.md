@@ -139,6 +139,11 @@
   brush, and a brushed object on one side moves its twin on the other
   when you let go. Bending a mesh with its deform path mirrors the same
   way.
+- **Mirror Edit lost track of a mesh's points in a bent key.** Dragging
+  points of a mesh that spans the axis (a face) mirrored only while the
+  mesh was still symmetric, since partners were found where the points
+  are drawn now. They are now paired on the mesh's rest shape, so the
+  other side follows in any key.
 - **Moving a deformer into another scrambled the tree (#91).** Moving a
   deformer under one further down the list re-sorts the list, and the
   names you gave deformers, and their eyes, stayed where they were in

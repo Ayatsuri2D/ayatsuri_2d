@@ -2188,8 +2188,16 @@ impl EditorUi {
                         if self.pts.settling {
                             ui.ctx().request_repaint();
                         }
-                        if let (Some(ax), Some(m)) = (mirror_x, &mut out.commit) {
-                            point_edit::mirror_moves(m, &pts, ax, mirror_tol);
+                        // a mesh across the axis mirrors onto itself, its
+                        // points paired on the rest shape so a bent key
+                        // still finds them (one to a side goes to its twin)
+                        if let (Some(ax), Some(m)) = (mirror_x, &mut out.commit)
+                            && point_edit::straddles(&pts, ax, mirror_tol)
+                        {
+                            match ayatsuri_core::keyform::mesh_mirror_pairs(s.puppet.model(), mi) {
+                                Some(pairs) => point_edit::mirror_moves_paired(m, &pairs),
+                                None => point_edit::mirror_moves(m, &pts, ax, mirror_tol),
+                            }
                         }
                         warp_hot |= self.pts.hot;
                         grab_hot = out.hover_grab;
