@@ -828,13 +828,7 @@ impl EditorUi {
                 // re-parenting can re-sort deformers: the pick follows by id
                 let picked_ids: Vec<String> = self.def_pick.iter().filter_map(id_of).collect();
                 let count = group.len();
-                if s.edit(|m| {
-                    let mut any = false;
-                    for c in &group {
-                        any |= ayatsuri_core::edit::set_parent(m, *c, parent).is_some();
-                    }
-                    any
-                }) {
+                if s.edit(|m| ayatsuri_core::edit::set_parents(m, &group, parent)) {
                     let now: Vec<String> =
                         s.puppet.model().deformers.iter().map(|d| d.id.clone()).collect();
                     let index_of = |id: &String| now.iter().position(|n| n == id);

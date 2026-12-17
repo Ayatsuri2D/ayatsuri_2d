@@ -120,6 +120,12 @@
 
 ### Fixed
 
+- **Moving several deformers at once scrambled the tree (#91).** With
+  more than one deformer picked, dropping them on another deformer in
+  the Deformer palette could put the wrong deformers under the wrong
+  parents (a whole hair folder vanishing under another warp), since the
+  first move re-sorted the list and the next ones used the old order.
+  Each move now finds the deformers by ID.
 - **Closing from the taskbar skipped Unsaved Changes.** With the window
   minimized or behind another app, closing it quit at once and the work
   was lost; it now comes back to the front and asks first.
