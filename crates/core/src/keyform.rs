@@ -650,6 +650,38 @@ fn mirror_twins(rest: &[[f32; 2]], horizontal: bool, vertical: bool) -> Vec<usiz
         .collect()
 }
 
+/// Mirror Edit's left/right partner of each point of mesh `mesh`, paired
+/// on its rest shape (the keyform at the parameter defaults) across that
+/// shape's middle, so the pairing holds in any key however it is bent.
+/// None for a point on the middle or with no point near its reflection
+/// (within a twentieth of the mesh's size).
+pub fn mesh_mirror_pairs(model: &Model, mesh: usize) -> Option<Vec<Option<usize>>> {
+    let m = model.art_meshes.get(mesh)?;
+    let n = m.vertex_count as usize;
+    let defaults: Vec<f32> = model.parameters.iter().map(|p| p.default).collect();
+    let k = keyform_at(model, Target::ArtMesh(mesh), &defaults).unwrap_or(0);
+    let flat = m.positions.get(k * n * 2..(k + 1) * n * 2)?;
+    let rest: Vec<[f32; 2]> = flat.as_chunks::<2>().0.to_vec();
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &[x, y] in &rest {
+        (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+    }
+    let tol = (x1 - x0).max(y1 - y0) * 0.05;
+    let mx = (x0 + x1) / 2.0;
+    let twins = mirror_twins(&rest, true, false);
+    Some(
+        rest.iter()
+            .zip(&twins)
+            .enumerate()
+            .map(|(i, (&[x, y], &j))| {
+                let [qx, qy] = *rest.get(j)?;
+                let off = ((qx - (2.0 * mx - x)).powi(2) + (qy - y).powi(2)).sqrt();
+                (j != i && off <= tol).then_some(j)
+            })
+            .collect(),
+    )
+}
+
 /// Motion Mirroring: the key nearest `from` is mirrored across the
 /// parameter default and written into the opposite key. Movement away from
 /// the default key is what flips, so a face turned left becomes the same
@@ -873,6 +905,25 @@ mod tests {
         let dx = |p: usize| left_key[p * 2] - rest[p * 2];
         assert!((dx(2) + 0.5).abs() < 1e-5 && (dx(3) + 0.5).abs() < 1e-5);
         assert!((dx(0) + 0.1).abs() < 1e-5 && (dx(1) + 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn mirror_pairs_come_from_the_rest_shape_not_the_bent_key() {
+        // the same four points; keyform 2 bends them lopsided, the pairs hold
+        let rest = [-1.0f32, 0.0, -1.0, 1.0, 1.0, 0.0, 1.0, 1.0];
+        let mut m = model();
+        let mesh = &mut m.art_meshes[0];
+        mesh.vertex_count = 4;
+        mesh.uvs = rest.to_vec();
+        mesh.indices = vec![0, 1, 2, 1, 3, 2];
+        mesh.binding.axes = vec![BindingAxis { parameter: 0, keys: vec![-1.0, 0.0, 1.0] }];
+        mesh.opacities = vec![1.0; 3];
+        mesh.draw_orders = vec![500.0; 3];
+        let mut turned = rest;
+        turned[0] += 0.7;
+        mesh.positions = [rest, rest, turned].concat();
+        let pairs = mesh_mirror_pairs(&m, 0).unwrap();
+        assert_eq!(pairs, vec![Some(2), Some(3), Some(0), Some(1)]);
     }
 
     #[test]
