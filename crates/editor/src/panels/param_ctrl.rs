@@ -123,12 +123,16 @@ pub(super) struct PcState {
     model_seen: u64,
     was_playing: bool,
     track: TrackCache,
+    /// The tool was in hand last frame: picking it with no controllers
+    /// in the scene starts in Add single-point, so a first click places one.
+    tool_was_on: bool,
 }
 
 impl Default for PcState {
     fn default() -> Self {
         Self {
             mode: PcMode::Select,
+            tool_was_on: false,
             rotation: false,
             selected: Vec::new(),
             drag: None,
@@ -666,6 +670,17 @@ impl EditorUi {
         let Some(ai) = scene_of(s).filter(|_| anim_ws && self.mesh_edit.is_none()) else {
             self.pc.drag = None;
             self.pc.new_dir = None;
+            // a click with the tool and no scene to put a controller in
+            if anim_ws
+                && self.tool == Tool::ParamController
+                && self.mesh_edit.is_none()
+                && cx.resp.clicked()
+            {
+                set_notice(
+                    &mut self.notice,
+                    crate::i18n::tr("Open or create a scene on the Timeline to add controllers."),
+                );
+            }
             return false;
         };
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
@@ -682,6 +697,10 @@ impl EditorUi {
         let ctrls = anim.controllers.clone();
         self.pc.selected.retain(|id| ctrls.iter().any(|c| &c.id == id));
         let tool_on = self.tool == Tool::ParamController;
+        if tool_on && !self.pc.tool_was_on && ctrls.is_empty() && self.pc.mode == PcMode::Select {
+            self.pc.mode = PcMode::AddPoint;
+        }
+        self.pc.tool_was_on = tool_on;
         let view_on = self.pc.shown && (!self.anim_playing || self.prefs.pctrl.playback);
         let mut drawn = vec![false; s.puppet.model().art_meshes.len()];
         for d in s.puppet.drawables() {
@@ -1137,6 +1156,18 @@ impl EditorUi {
                 PcMode::Select | PcMode::Delete | PcMode::EditTarget
                     if resp.clicked() && !shift =>
                 {
+                    // Select only picks controllers: say how to add one
+                    if self.pc.mode == PcMode::Select
+                        && let Some(p) = resp.interact_pointer_pos()
+                        && hit(s, &mut self.pick_alpha, p, &self.mesh_locked).is_some()
+                    {
+                        set_notice(
+                            &mut self.notice,
+                            crate::i18n::tr(
+                                "To add a controller, pick Add single-point or Add direction controller in Tool Details.",
+                            ),
+                        );
+                    }
                     cmds.push(PcCmd::Select(Vec::new()));
                 }
                 _ => {}
