@@ -1912,5 +1912,7 @@
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "De invoer van deze groep is niet als preset opgeslagen. \"{name}\" vervangt die.",
   "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "De slinger van deze groep is niet als preset opgeslagen. \"{name}\" vervangt die.",
   "Open or create a scene on the Timeline to add controllers.": "Open of maak een scène op de tijdlijn om controllers toe te voegen.",
-  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Kies Enkelpunts- of Richtingscontroller toevoegen in Gereedschapsdetails om een controller toe te voegen."
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Kies Enkelpunts- of Richtingscontroller toevoegen in Gereedschapsdetails om een controller toe te voegen.",
+  "Tick the controller's parameters in Properties first.": "Vink eerst de parameters van de controller aan in Eigenschappen.",
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "Fysica stuurt de parameters van deze controller. Zet Fysica uit om hem te slepen, of vink parameters aan die fysica niet stuurt."
 }

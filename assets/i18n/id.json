@@ -1912,5 +1912,7 @@
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "Input grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya.",
   "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Pendulum grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya.",
   "Open or create a scene on the Timeline to add controllers.": "Buka atau buat adegan di Timeline untuk menambah pengontrol.",
-  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Untuk menambah pengontrol, pilih Tambah pengontrol satu titik atau arah di Detail Alat."
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Untuk menambah pengontrol, pilih Tambah pengontrol satu titik atau arah di Detail Alat.",
+  "Tick the controller's parameters in Properties first.": "Centang dulu parameter pengontrol di Properti.",
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "Fisika menggerakkan parameter pengontrol ini. Matikan Fisika untuk menyeretnya, atau centang parameter yang tidak digerakkan fisika."
 }

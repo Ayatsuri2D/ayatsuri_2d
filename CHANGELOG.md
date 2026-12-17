@@ -53,8 +53,12 @@
   one on the frontmost art mesh under a click, Add direction controller
   takes a drag (start to end). The tool starts in Add single-point while
   a scene has no controllers yet, and a click in Select mode, or with no
-  scene open, says what to do instead of doing nothing. Pick a controller's
-  parameters in the Inspector (the meshes they move light up), then drag
+  scene open, says what to do instead of doing nothing. A new
+  controller starts with the parameters of the nearest keyed deformer
+  above its mesh (it started with none when the mesh sat in an unkeyed
+  warp), and dragging one whose parameters physics drives says so: with
+  Physics on they are written over every frame. Pick a controller's
+  parameters in Properties (the meshes they move light up), then drag
   it with the selection tool: its parameters are solved so it follows the
   cursor and are keyed at the playhead, one undo step per drag. Give it a
   target (Tool Details > Edit target, or the Inspector) and with Follow

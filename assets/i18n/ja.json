@@ -1912,5 +1912,7 @@
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "このグループの入力はプリセットとして保存されていません。「{name}」で置き換えられます。",
   "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "このグループの振り子はプリセットとして保存されていません。「{name}」で置き換えられます。",
   "Open or create a scene on the Timeline to add controllers.": "コントローラーを追加するには、タイムラインでシーンを開くか作成してください。",
-  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "コントローラーを追加するには、ツール詳細で「単点コントローラーを追加」または「方向コントローラーを追加」を選んでください。"
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "コントローラーを追加するには、ツール詳細で「単点コントローラーを追加」または「方向コントローラーを追加」を選んでください。",
+  "Tick the controller's parameters in Properties first.": "先にプロパティでコントローラーのパラメータにチェックを入れてください。",
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "このコントローラーのパラメータは物理演算で動いています。ドラッグするには物理演算をオフにするか、物理演算で動かないパラメータにチェックを入れてください。"
 }

@@ -196,15 +196,20 @@ fn color32([r, g, b]: [u8; 3]) -> Color32 {
 }
 
 /// The parameters a new controller starts with: those keying its mesh
-/// itself, else those of the deformer it sits in.
+/// itself, else those of the nearest deformer above it that is keyed (a
+/// mesh often sits in an unkeyed warp under the one that moves it).
 fn starting_params(model: &ayatsuri_format::Model, mesh: usize) -> Vec<String> {
     let Some(m) = model.art_meshes.get(mesh) else { return Vec::new() };
     let mut ids: Vec<u32> = m.binding.axes.iter().map(|a| a.parameter).collect();
     ids.extend(m.blend_shapes.iter().map(|b| b.parameter));
-    if ids.is_empty()
-        && let Some(d) = m.parent_deformer.and_then(|d| model.deformers.get(d as usize))
-    {
+    let mut at = m.parent_deformer;
+    for _ in 0..model.deformers.len() {
+        if !ids.is_empty() {
+            break;
+        }
+        let Some(d) = at.and_then(|d| model.deformers.get(d as usize)) else { break };
         ids.extend(d.binding.axes.iter().map(|a| a.parameter));
+        at = d.parent_deformer;
     }
     let mut out: Vec<String> = Vec::new();
     for i in ids {
@@ -215,6 +220,14 @@ fn starting_params(model: &ayatsuri_format::Model, mesh: usize) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether every one of `params` is a physics output, so a drag on them
+/// is undone by physics on the next frame.
+fn physics_only(model: &ayatsuri_format::Model, params: &[String]) -> bool {
+    let Some(rig) = &model.physics else { return false };
+    !params.is_empty()
+        && params.iter().all(|p| rig.groups.iter().any(|g| g.outputs.iter().any(|o| &o.param == p)))
 }
 
 /// Where a controller's points are drawn now; None for a point whose mesh
@@ -966,7 +979,18 @@ impl EditorUi {
                                 set_notice(
                                     &mut self.notice,
                                     crate::i18n::tr(
-                                        "Pick the controller's parameters in the Inspector first.",
+                                        "Tick the controller's parameters in Properties first.",
+                                    ),
+                                );
+                            } else if grab == Grab::Solve
+                                && self.physics_on
+                                && physics_only(s.puppet.model(), &k.params)
+                            {
+                                // physics writes these every frame, over the drag
+                                set_notice(
+                                    &mut self.notice,
+                                    crate::i18n::tr(
+                                        "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.",
                                     ),
                                 );
                             }
@@ -2016,6 +2040,113 @@ mod tests {
             target: target.map(str::to_string),
             ..ParamController::default()
         }
+    }
+
+    /// The tester's rig: bangs in an unkeyed warp inside a warp keyed on
+    /// ParamAngleX; ParamHairFront is a physics output.
+    fn bangs_model() -> ayatsuri_format::Model {
+        use ayatsuri_format::model::{
+            ArtMesh, BindingAxis, Deformer, DeformerKind, Parameter, PhysicsGroup, PhysicsOutput,
+            PhysicsRange, PhysicsRig, WarpData,
+        };
+        let mut m = ayatsuri_format::Model::new();
+        for id in ["ParamAngleX", "ParamHairFront"] {
+            m.parameters.push(Parameter {
+                id: id.into(),
+                min: -30.0,
+                max: 30.0,
+                default: 0.0,
+                repeat: false,
+                decimals: 1,
+                blend_shape: false,
+            });
+        }
+        let warp = |id: &str, parent: Option<u32>, keyed: bool| Deformer {
+            id: id.into(),
+            parent_part: None,
+            parent_deformer: parent,
+            visible: true,
+            enabled: true,
+            binding: ayatsuri_format::model::Binding {
+                axes: if keyed {
+                    vec![BindingAxis { parameter: 0, keys: vec![-30.0, 30.0] }]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            },
+            kind: DeformerKind::Warp(WarpData {
+                rows: 1,
+                cols: 1,
+                quad: false,
+                opacities: vec![1.0],
+                positions: vec![0.0; 8],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        };
+        m.deformers.push(warp("Head", None, true));
+        m.deformers.push(warp("Bangs", Some(0), false));
+        m.art_meshes.push(ArtMesh {
+            id: "BangsCenter".into(),
+            parent_part: None,
+            parent_deformer: Some(1),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Default::default(),
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.0, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Default::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![500.0],
+            positions: vec![0.0; 6],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+        let range = PhysicsRange { min: -10.0, default: 0.0, max: 10.0 };
+        m.physics = Some(PhysicsRig {
+            groups: vec![PhysicsGroup {
+                id: "G1".into(),
+                name: "Group 1".into(),
+                inputs: Vec::new(),
+                outputs: vec![PhysicsOutput {
+                    param: "ParamHairFront".into(),
+                    vertex: 1,
+                    scale: 1.0,
+                    weight: 100.0,
+                    kind: Default::default(),
+                    reflect: false,
+                }],
+                nodes: Vec::new(),
+                norm_position: range,
+                norm_angle: range,
+            }],
+            ..PhysicsRig::default()
+        });
+        m
+    }
+
+    #[test]
+    fn a_new_controller_takes_the_keys_of_the_nearest_keyed_deformer_above() {
+        let m = bangs_model();
+        assert_eq!(starting_params(&m, 0), vec!["ParamAngleX".to_string()]);
+    }
+
+    #[test]
+    fn physics_only_spots_a_controller_physics_would_undo() {
+        let m = bangs_model();
+        assert!(physics_only(&m, &["ParamHairFront".to_string()]));
+        assert!(!physics_only(&m, &["ParamHairFront".to_string(), "ParamAngleX".to_string()]));
+        assert!(!physics_only(&m, &[]));
     }
 
     #[test]

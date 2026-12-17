@@ -1912,5 +1912,7 @@
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "此组的输入未保存为预设。\"{name}\" 将替换它们。",
   "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "此组的摆锤未保存为预设。\"{name}\" 将替换它。",
   "Open or create a scene on the Timeline to add controllers.": "要添加控制器，请在时间轴上打开或创建场景。",
-  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "要添加控制器，请在工具详情中选择“添加单点控制器”或“添加方向控制器”。"
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "要添加控制器，请在工具详情中选择“添加单点控制器”或“添加方向控制器”。",
+  "Tick the controller's parameters in Properties first.": "请先在属性中勾选控制器的参数。",
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "此控制器的参数由物理驱动。要拖动它，请关闭物理，或勾选物理不驱动的参数。"
 }
