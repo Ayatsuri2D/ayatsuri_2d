@@ -1912,5 +1912,7 @@
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "이 그룹의 입력은 프리셋으로 저장되지 않았습니다. \"{name}\"(으)로 바뀝니다.",
   "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "이 그룹의 진자는 프리셋으로 저장되지 않았습니다. \"{name}\"(으)로 바뀝니다.",
   "Open or create a scene on the Timeline to add controllers.": "컨트롤러를 추가하려면 타임라인에서 장면을 열거나 만드세요.",
-  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "컨트롤러를 추가하려면 도구 세부 정보에서 단일 지점 또는 방향 컨트롤러 추가를 고르세요."
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "컨트롤러를 추가하려면 도구 세부 정보에서 단일 지점 또는 방향 컨트롤러 추가를 고르세요.",
+  "Tick the controller's parameters in Properties first.": "먼저 속성에서 컨트롤러의 파라미터를 체크하세요.",
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "이 컨트롤러의 파라미터는 물리 연산이 움직입니다. 드래그하려면 물리 연산을 끄거나, 물리 연산이 움직이지 않는 파라미터를 체크하세요."
 }
