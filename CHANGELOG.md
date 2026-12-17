@@ -49,8 +49,11 @@
   still limits which points move.
 - **Parameter controllers.** In the Animation workspace the new Parameter
   Controller tool puts handles on the model that move many parameters at
-  once: click for a single-point controller on the frontmost art mesh,
-  drag for a direction controller (start to end). Pick a controller's
+  once. Its Tool Details pick the mode: Add single-point controller puts
+  one on the frontmost art mesh under a click, Add direction controller
+  takes a drag (start to end). The tool starts in Add single-point while
+  a scene has no controllers yet, and a click in Select mode, or with no
+  scene open, says what to do instead of doing nothing. Pick a controller's
   parameters in the Inspector (the meshes they move light up), then drag
   it with the selection tool: its parameters are solved so it follows the
   cursor and are keyed at the playhead, one undo step per drag. Give it a

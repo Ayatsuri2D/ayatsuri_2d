@@ -1910,5 +1910,7 @@
   "Off: only the selected mesh's bones and the picked chains show": "Af: net die gekose maas se bene en die gekose kettings wys",
   "Replace unsaved settings?": "Vervang ongestoorde instellings?",
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "Hierdie groep se insette is nie as 'n voorafstelling gestoor nie. \"{name}\" vervang hulle.",
-  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Hierdie groep se slinger is nie as 'n voorafstelling gestoor nie. \"{name}\" vervang dit."
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Hierdie groep se slinger is nie as 'n voorafstelling gestoor nie. \"{name}\" vervang dit.",
+  "Open or create a scene on the Timeline to add controllers.": "Maak 'n toneel op die Tydlyn oop of skep een om beheerders by te voeg.",
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Om 'n beheerder by te voeg, kies Voeg enkelpunt- of rigtingbeheerder by in Gereedskapbesonderhede."
 }

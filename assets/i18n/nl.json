@@ -1910,5 +1910,7 @@
   "Off: only the selected mesh's bones and the picked chains show": "Uit: alleen de botten van de geselecteerde mesh en de gekozen ketens zijn zichtbaar",
   "Replace unsaved settings?": "Niet-opgeslagen instellingen vervangen?",
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "De invoer van deze groep is niet als preset opgeslagen. \"{name}\" vervangt die.",
-  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "De slinger van deze groep is niet als preset opgeslagen. \"{name}\" vervangt die."
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "De slinger van deze groep is niet als preset opgeslagen. \"{name}\" vervangt die.",
+  "Open or create a scene on the Timeline to add controllers.": "Open of maak een scène op de tijdlijn om controllers toe te voegen.",
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Kies Enkelpunts- of Richtingscontroller toevoegen in Gereedschapsdetails om een controller toe te voegen."
 }

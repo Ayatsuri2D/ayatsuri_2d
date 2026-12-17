@@ -1910,5 +1910,7 @@
   "Off: only the selected mesh's bones and the picked chains show": "Mati: hanya tulang mesh yang dipilih dan rantai yang dipilih yang tampil",
   "Replace unsaved settings?": "Ganti pengaturan yang belum disimpan?",
   "This group's inputs are not saved as a preset. \"{name}\" replaces them.": "Input grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya.",
-  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Pendulum grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya."
+  "This group's pendulum is not saved as a preset. \"{name}\" replaces it.": "Pendulum grup ini belum disimpan sebagai preset. \"{name}\" akan menggantinya.",
+  "Open or create a scene on the Timeline to add controllers.": "Buka atau buat adegan di Timeline untuk menambah pengontrol.",
+  "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "Untuk menambah pengontrol, pilih Tambah pengontrol satu titik atau arah di Detail Alat."
 }
