@@ -133,6 +133,12 @@
 
 ### Fixed
 
+- **Mirror Edit did nothing with the Deform Brush or Deform Path.** With
+  Mirror Edit on, the Deform Brush now has a mirrored twin across the
+  axis that pushes, expands and shapes the mirrored way, live as you
+  brush, and a brushed object on one side moves its twin on the other
+  when you let go. Bending a mesh with its deform path mirrors the same
+  way.
 - **Moving a deformer into another scrambled the tree (#91).** Moving a
   deformer under one further down the list re-sorts the list, and the
   names you gave deformers, and their eyes, stayed where they were in

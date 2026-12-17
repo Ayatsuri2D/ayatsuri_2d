@@ -17,6 +17,13 @@ pub(super) struct Twin {
     moves: Vec<(usize, f32, f32)>,
 }
 
+impl Twin {
+    /// The object across the axis that takes the moves.
+    pub(super) fn target(&self) -> Target {
+        self.target
+    }
+}
+
 /// Where the edit happens: Mirror Edit's axis and tolerance on screen,
 /// screen pixels to model units, and model points to screen.
 pub(super) struct View<F: Fn(f32, f32) -> Pos2> {
