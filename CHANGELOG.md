@@ -78,8 +78,9 @@
   now work. Under Input settings, Add… keeps a group's inputs and their
   normalization under a name; under Physics model settings it keeps the
   pendulum (each node's place, mobility, delay, acceleration and radius).
-  Pick one in Name and Import puts it on the group open now, on any
-  model; Overwrite Save, Rename… and Delete change the picked one. Head,
+  Picking one in Name puts it on the group open now, on any model; if
+  the group holds settings no preset keeps, it asks before replacing
+  them. Overwrite Save, Rename… and Delete change the picked one. Head,
   Torso and Chest input stay as built-in input presets. Presets are kept
   in `physics-presets.json` in the config folder.
 - **Keys on several parameters at once** (#84). Ctrl or Shift click

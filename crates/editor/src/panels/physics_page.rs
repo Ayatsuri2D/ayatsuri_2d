@@ -52,6 +52,10 @@ pub(super) struct PhysPage {
     pend_pick: Option<usize>,
     /// A preset waiting for a name or a yes: which list, what, the name.
     preset_ask: Option<(PresetKind, PresetAsk, String)>,
+    /// A preset picked in a Name box while the group holds values no
+    /// preset keeps: which list and which entry, until replacing them is
+    /// confirmed or cancelled.
+    preset_switch: Option<(PresetKind, usize)>,
 }
 
 use crate::physics_presets::Kind as PresetKind;
@@ -89,6 +93,7 @@ impl Default for PhysPage {
             presets: None,
             pend_pick: None,
             preset_ask: None,
+            preset_switch: None,
         }
     }
 }
@@ -1368,9 +1373,11 @@ impl EditorUi {
         reset
     }
 
-    /// The Name box, Import, and Add / Overwrite Save / Rename / Delete of
-    /// one preset list. Input presets list Cubism's three stock ones first;
-    /// those can be imported but not changed.
+    /// The Name box and Add / Overwrite Save / Rename / Delete of one
+    /// preset list. Picking a name puts that preset on the group; when the
+    /// group holds values no preset keeps, it asks first. Input presets
+    /// list Cubism's three stock ones first; those can be picked but not
+    /// changed.
     fn preset_rows(&mut self, ui: &mut Ui, g: &mut PhysicsGroup, kind: PresetKind) {
         const STOCK: usize = 3;
         let presets =
@@ -1390,6 +1397,31 @@ impl EditorUi {
             PresetKind::Pendulum => self.phys_page.pend_pick.map(|i| i + stock.len()),
         }
         .filter(|&i| i < names.len());
+        // whether entry `i` already holds what the group has
+        let holds =
+            |presets: &crate::physics_presets::Presets, g: &PhysicsGroup, i: usize| match kind {
+                PresetKind::Input if i < STOCK => {
+                    crate::physics_presets::same(&g.inputs, &input_preset(i))
+                }
+                PresetKind::Input => presets.inputs.get(i - STOCK).is_some_and(|p| p.matches(g)),
+                PresetKind::Pendulum => presets.pendulums.get(i).is_some_and(|p| p.matches(g)),
+            };
+        let apply = |presets: &crate::physics_presets::Presets, g: &mut PhysicsGroup, i: usize| {
+            match kind {
+                PresetKind::Input if i < STOCK => g.inputs = input_preset(i),
+                PresetKind::Input => {
+                    if let Some(p) = presets.inputs.get(i - STOCK) {
+                        p.apply(g);
+                    }
+                }
+                PresetKind::Pendulum => {
+                    if let Some(p) = presets.pendulums.get(i) {
+                        p.apply(g);
+                    }
+                }
+            }
+        };
+        let mut chosen = None;
         ui.horizontal(|ui| {
             ui.label(crate::i18n::tr("Name:"));
             egui::ComboBox::from_id_salt(("phys-preset", kind == PresetKind::Input))
@@ -1398,30 +1430,63 @@ impl EditorUi {
                 .show_ui(ui, |ui| {
                     for (i, n) in names.iter().enumerate() {
                         if ui.selectable_label(pick == Some(i), n).clicked() {
-                            pick = Some(i);
+                            chosen = Some(i);
                         }
                     }
                 });
-            if ui
-                .add_enabled(pick.is_some(), egui::Button::new(crate::i18n::tr("Import")))
-                .clicked()
-                && let Some(i) = pick
-            {
-                match kind {
-                    PresetKind::Input if i < STOCK => g.inputs = input_preset(i),
-                    PresetKind::Input => {
-                        if let Some(p) = presets.inputs.get(i - STOCK) {
-                            p.apply(g);
-                        }
-                    }
-                    PresetKind::Pendulum => {
-                        if let Some(p) = presets.pendulums.get(i) {
-                            p.apply(g);
-                        }
-                    }
-                }
-            }
         });
+        // a pick goes straight onto the group, unless that would lose
+        // values no preset keeps: then it waits for a yes
+        if let Some(to) = chosen.filter(|&to| !holds(presets, g, to)) {
+            let unsaved = !(0..names.len()).any(|i| holds(presets, g, i));
+            if unsaved {
+                self.phys_page.preset_switch = Some((kind, to));
+            } else {
+                apply(presets, g, to);
+                pick = Some(to);
+            }
+        } else if let Some(to) = chosen {
+            pick = Some(to);
+        }
+        if let Some((k, to)) = self.phys_page.preset_switch
+            && k == kind
+        {
+            let target = names.get(to).cloned().unwrap_or_default();
+            let mut open = true;
+            let mut done = None;
+            crate::windows::Dialog::new(crate::i18n::tr("Replace unsaved settings?"))
+                .open(&mut open)
+                .width(320.0)
+                .show(ui.ctx(), |ui| {
+                    let text = match kind {
+                        PresetKind::Input => crate::i18n::trf(
+                            "This group's inputs are not saved as a preset. \"{name}\" replaces them.",
+                            &[("name", &target)],
+                        ),
+                        PresetKind::Pendulum => crate::i18n::trf(
+                            "This group's pendulum is not saved as a preset. \"{name}\" replaces it.",
+                            &[("name", &target)],
+                        ),
+                    };
+                    ui.label(text);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::tr("Replace")).clicked() {
+                            done = Some(true);
+                        }
+                        if ui.button(crate::i18n::tr("Cancel")).clicked() {
+                            done = Some(false);
+                        }
+                    });
+                });
+            if done == Some(true) {
+                apply(presets, g, to);
+                pick = Some(to);
+            }
+            if !open || done.is_some() {
+                self.phys_page.preset_switch = None;
+            }
+        }
         // the picked preset of your own, if it is one
         let mine = pick
             .and_then(|i| i.checked_sub(stock.len()))
