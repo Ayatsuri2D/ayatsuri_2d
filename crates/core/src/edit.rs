@@ -1355,6 +1355,48 @@ pub fn set_parent(model: &mut Model, child: Child, new_parent: Option<usize>) ->
     })
 }
 
+/// `set_parent` for several children at once. Each move can re-sort the
+/// deformers, so the children and the new parent are followed by id from
+/// one move to the next; indices from before the first move would name
+/// other deformers by then (#91). Returns whether any child moved.
+pub fn set_parents(model: &mut Model, children: &[Child], new_parent: Option<usize>) -> bool {
+    let id_of = |m: &Model, d: usize| m.deformers.get(d).map(|x| x.id.clone());
+    let parent_id = match new_parent {
+        Some(p) => match id_of(model, p) {
+            Some(id) => Some(id),
+            None => return false,
+        },
+        None => None,
+    };
+    let kids: Vec<Result<usize, String>> = children
+        .iter()
+        .filter_map(|c| match *c {
+            Child::Mesh(i) => Some(Ok(i)),
+            Child::Deformer(d) => id_of(model, d).map(Err),
+        })
+        .collect();
+    let index_of = |m: &Model, id: &str| m.deformers.iter().position(|d| d.id == id);
+    let mut any = false;
+    for k in kids {
+        let child = match k {
+            Ok(mesh) => Child::Mesh(mesh),
+            Err(id) => match index_of(model, &id) {
+                Some(d) => Child::Deformer(d),
+                None => continue,
+            },
+        };
+        let parent = match &parent_id {
+            Some(id) => match index_of(model, id) {
+                Some(p) => Some(p),
+                None => return any,
+            },
+            None => None,
+        };
+        any |= set_parent(model, child, parent).is_some();
+    }
+    any
+}
+
 /// Delete a deformer. Its meshes and child deformers move up to its parent
 /// and keep their shape (see `set_parent`); only the deleted deformer's own
 /// motion goes with it. References past it shift down.
@@ -5599,6 +5641,37 @@ mod tests {
 
     fn same(a: (f32, f32), b: (f32, f32), step: &str) {
         assert!((a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3, "{step}: {a:?} -> {b:?}");
+    }
+
+    /// Four top-level warps, in the palette's order: hair, pins, mask, face.
+    fn four_warps() -> Model {
+        let mut m = test_model();
+        for id in ["hair", "pins", "mask", "face"] {
+            let kind = NewDeformer::Warp { rows: 2, cols: 2 };
+            create_deformer(&mut m, kind, &[], None, (0.0, 0.0, 1.0, 1.0), None, id.into())
+                .unwrap();
+        }
+        m
+    }
+
+    fn parent_id(m: &Model, id: &str) -> Option<String> {
+        let p = m.deformers[idx(m, id)].parent_deformer?;
+        Some(m.deformers[p as usize].id.clone())
+    }
+
+    #[test]
+    fn several_picked_deformers_all_go_under_the_drop_target_and_nothing_else_moves() {
+        // #91: the palette moved a pick one deformer at a time with the
+        // indices it had before the first move re-sorted the list
+        let mut m = four_warps();
+        let kids = [Child::Deformer(idx(&m, "mask")), Child::Deformer(idx(&m, "pins"))];
+        let face = idx(&m, "face");
+        assert!(set_parents(&mut m, &kids, Some(face)));
+        assert!(parents_first(&m));
+        assert_eq!(parent_id(&m, "mask").as_deref(), Some("face"));
+        assert_eq!(parent_id(&m, "pins").as_deref(), Some("face"));
+        assert_eq!(parent_id(&m, "hair"), None);
+        assert_eq!(parent_id(&m, "face"), None);
     }
 
     #[test]
