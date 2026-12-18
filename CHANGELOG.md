@@ -143,7 +143,9 @@
   points of a mesh that spans the axis (a face) mirrored only while the
   mesh was still symmetric, since partners were found where the points
   are drawn now. They are now paired on the mesh's rest shape, so the
-  other side follows in any key.
+  other side follows in any key, and it moves live as you drag (the
+  other side of the mesh, or the object across the axis), not only when
+  you let go.
 - **Moving a deformer into another scrambled the tree (#91).** Moving a
   deformer under one further down the list re-sorts the list, and the
   names you gave deformers, and their eyes, stayed where they were in

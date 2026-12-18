@@ -59,17 +59,16 @@ fn keyed_on(model: &Model, t: Target) -> Vec<u32> {
     on
 }
 
-/// Before `edited` takes `moved` (screen offsets per point): its twin
-/// across the Mirror Edit axis and the twin's mirrored moves, if it has one.
-pub(super) fn twin_moves<F: Fn(f32, f32) -> Pos2>(
+/// `edited`'s twin across the Mirror Edit axis, and per point of `edited`
+/// the twin's point; none for an object that spans the axis.
+pub(super) fn find<F: Fn(f32, f32) -> Pos2>(
     s: &Session,
     edited: Target,
-    moved: &[(usize, Vec2)],
     v: &View<F>,
-) -> Option<Twin> {
+) -> Option<(Target, Vec<usize>)> {
     let ax = v.axis;
     let pts = screen_points(s, edited, v)?;
-    if moved.is_empty() || point_edit::straddles(&pts, ax, v.tol) {
+    if point_edit::straddles(&pts, ax, v.tol) {
         return None;
     }
     let first = *pts.first()?;
@@ -109,6 +108,22 @@ pub(super) fn twin_moves<F: Fn(f32, f32) -> Pos2>(
         );
         return None;
     }
+    Some((target, pairs))
+}
+
+/// Before `edited` takes `moved` (screen offsets per point): its twin
+/// across the Mirror Edit axis and the twin's mirrored moves, if it has one.
+pub(super) fn twin_moves<F: Fn(f32, f32) -> Pos2>(
+    s: &Session,
+    edited: Target,
+    moved: &[(usize, Vec2)],
+    v: &View<F>,
+) -> Option<Twin> {
+    if moved.is_empty() {
+        return None;
+    }
+    let (target, pairs) = find(s, edited, v)?;
+    let model = s.puppet.model();
     let (local, parent) = match target {
         Target::ArtMesh(j) => (
             s.puppet.mesh_local_positions(j)?,

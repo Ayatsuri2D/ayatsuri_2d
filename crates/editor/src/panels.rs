@@ -725,6 +725,9 @@ pub struct EditorUi {
     dev_mesh_logged: bool,
     /// A mesh or warp point drag being shown live on the model.
     live_drag: Option<LiveDrag>,
+    /// Mirror Edit's twin across the axis, shown live during a point drag:
+    /// its drag and, per dragged point, the twin's point.
+    live_twin: Option<(LiveDrag, Vec<usize>)>,
     /// The same for a box over several objects (meshes or deformers).
     live_group: LiveGroup,
     /// A rotation being turned live: the deformer and its angles as they were.
@@ -2007,6 +2010,7 @@ impl Default for EditorUi {
             td_division: None,
             toolbar_reset: false,
             live_drag: None,
+            live_twin: None,
             live_group: LiveGroup::default(),
             dev_mesh_done: false,
             dev_def_done: false,

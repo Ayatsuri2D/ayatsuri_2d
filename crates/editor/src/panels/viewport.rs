@@ -2215,16 +2215,76 @@ impl EditorUi {
                             &mut s.puppet,
                             dragging.map(|_| LiveTarget::Mesh(mi)),
                         );
+                        // Mirror Edit's twin (an object to one side) follows
+                        // live too; found once as the drag starts
+                        let was_twin = self.live_twin.is_some();
+                        match (dragging.is_some(), mirror_x) {
+                            (true, Some(axis)) => {
+                                if self.live_twin.is_none() {
+                                    let v = mirror_twin::View {
+                                        axis,
+                                        tol: mirror_tol,
+                                        k_unit: 1.0 / (scale * c.pixels_per_unit),
+                                        to_screen,
+                                    };
+                                    self.live_twin = mirror_twin::find(
+                                        s,
+                                        ayatsuri_core::edit::Target::ArtMesh(mi),
+                                        &v,
+                                    )
+                                    .and_then(|(t, pairs)| {
+                                        let lt = match t {
+                                            ayatsuri_core::edit::Target::ArtMesh(j) => {
+                                                LiveTarget::Mesh(j)
+                                            }
+                                            ayatsuri_core::edit::Target::Deformer(j) => {
+                                                LiveTarget::Warp(j)
+                                            }
+                                            ayatsuri_core::edit::Target::Part(_) => return None,
+                                        };
+                                        Some((LiveDrag::start(&mut s.puppet, lt)?, pairs))
+                                    });
+                                }
+                            }
+                            _ => {
+                                if let Some((l, _)) = self.live_twin.take() {
+                                    l.restore(&mut s.puppet);
+                                }
+                            }
+                        }
                         if let (Some(d), Some(l)) = (dragging, &self.live_drag) {
                             let k_unit = 1.0 / (scale * c.pixels_per_unit);
-                            let shifts: Vec<(usize, Vec2)> = d
+                            let mut shifts: Vec<(usize, Vec2)> = d
                                 .from
                                 .iter()
                                 .filter_map(|&(i, p0)| Some((i, *pts.get(i)? - p0)))
                                 .collect();
+                            if let Some((tl, pairs)) = &self.live_twin {
+                                let twin: Vec<(usize, Vec2)> = shifts
+                                    .iter()
+                                    .filter_map(|&(i, d)| Some((*pairs.get(i)?, vec2(-d.x, d.y))))
+                                    .collect();
+                                tl.show(&mut s.puppet, &twin, k_unit);
+                            } else if let Some(ax) = mirror_x
+                                && point_edit::straddles(&pts, ax, mirror_tol)
+                            {
+                                // the other side of this mesh, shown as it
+                                // will land; its dots follow from the art
+                                match ayatsuri_core::keyform::mesh_mirror_pairs(
+                                    s.puppet.model(),
+                                    mi,
+                                ) {
+                                    Some(pairs) => {
+                                        point_edit::mirror_moves_paired(&mut shifts, &pairs)
+                                    }
+                                    None => {
+                                        point_edit::mirror_moves(&mut shifts, &pts, ax, mirror_tol)
+                                    }
+                                }
+                            }
                             l.show(&mut s.puppet, &shifts, k_unit);
                         }
-                        if was_live || self.live_drag.is_some() {
+                        if was_live || was_twin || self.live_drag.is_some() {
                             s.dirty = true;
                         }
                         if let Some(moved) = out.commit
