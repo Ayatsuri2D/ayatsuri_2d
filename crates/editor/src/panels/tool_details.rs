@@ -954,22 +954,18 @@ impl EditorUi {
         }
         let picked = self.bones.bones(model);
         let names: Vec<String> = picked.iter().map(|&b| s.deformer_name(b)).collect();
-        let mesh_name = if meshes.is_empty() {
-            "-".to_string()
-        } else {
-            meshes.iter().map(|&m| s.mesh_name(m)).collect::<Vec<_>>().join(", ")
-        };
+        let mesh_names: Vec<String> = meshes.iter().map(|&m| s.mesh_name(m)).collect();
         section(
             ui,
             crate::i18n::tr("Weights"),
-            "Auto weights binds the selected mesh to the picked bones by distance: each point follows the bones nearest it, and Smoothness blends further from each bone. The mesh moves under the deformer its bones need, keeping its place.\n\nAdd IK takes one or two picked bones (a bone and its child) as the chain and the bone picked last as the target the chain reaches for.",
+            "Auto weights binds the selected mesh to the picked bones by distance: each point follows the bones nearest it, and Smoothness blends further from each bone. The mesh moves under the deformer its bones need, keeping its place.\n\nAdd IK on bones that make one chain (any order) makes a target bone at the last one's tip and the chain reaches for it: drag the target to move the arm. Pick a target bone last instead to reach for one you have. Softness, Stretch and Compress are in the Inspector.",
         );
         grid(ui, "td-bones", |ui| {
             row(ui, crate::i18n::tr("Mesh"), |ui| {
-                ui.label(&mesh_name);
+                name_list(ui, &mesh_names, "{count} meshes");
             });
             row(ui, crate::i18n::tr("Bones"), |ui| {
-                ui.label(if names.is_empty() { "-".to_string() } else { names.join(", ") });
+                name_list(ui, &names, "{count} bones");
             });
             row(ui, crate::i18n::tr("Smoothness"), |ui| {
                 ui.add(
@@ -1008,23 +1004,56 @@ impl EditorUi {
                     super::set_notice(&mut self.notice, super::bones::bind_message(e));
                 }
             }
-            let can_ik = picked.len() >= 2;
+            // Spine's New IK: bones that line up into one chain get a
+            // target made at the last one's tip; else the last pick is the
+            // target, as before
+            let own_target = ayatsuri_core::bone_edit::is_chain(s.puppet.model(), &picked);
+            let can_ik = own_target || picked.len() >= 2;
             if ui
                 .add_enabled(can_ik, egui::Button::new(crate::i18n::tr("Add IK")))
+                .on_hover_text(crate::i18n::tr(
+                    "Pick the chain's bones and Add IK makes a target at the last one's tip; or pick a target bone last",
+                ))
                 .on_disabled_hover_text(crate::i18n::tr(
                     "Pick the bones of the chain, then the target bone last.",
                 ))
                 .clicked()
-                && let Some((&target, chain)) = picked.split_last()
             {
                 let mut failed = None;
-                if s.edit(|m| match ayatsuri_core::bone_edit::add_ik(m, chain, target) {
-                    Ok(_) => true,
-                    Err(e) => {
-                        failed = Some(e);
-                        false
+                if own_target {
+                    let last = picked.last().map(|&b| s.deformer_name(b)).unwrap_or_default();
+                    let mut made = None;
+                    if s.edit(|m| match ayatsuri_core::bone_edit::add_ik_with_target(m, &picked) {
+                        Ok(r) => {
+                            made = Some(r);
+                            true
+                        }
+                        Err(e) => {
+                            failed = Some(e);
+                            false
+                        }
+                    }) && let Some((ci, target)) = made
+                    {
+                        if s.deformer_names.len() <= target {
+                            s.deformer_names.resize(target + 1, String::new());
+                        }
+                        if let Some(slot) = s.deformer_names.get_mut(target) {
+                            *slot = format!("{last} IK");
+                        }
+                        log::info!("IK {ci} on {picked:?} with new target bone {target}");
+                        self.bones.pick.clear();
+                        self.bones.pick.push(target);
+                        self.selected = Some(Sel::Deformer(target));
                     }
-                }) {
+                } else if let Some((&target, chain)) = picked.split_last()
+                    && s.edit(|m| match ayatsuri_core::bone_edit::add_ik(m, chain, target) {
+                        Ok(_) => true,
+                        Err(e) => {
+                            failed = Some(e);
+                            false
+                        }
+                    })
+                {
                     log::info!("IK on {chain:?} reaching for bone {target}");
                     // the target may have moved ahead of the chain
                     self.bones.pick.clear();
@@ -1109,6 +1138,13 @@ impl EditorUi {
                 ui.checkbox(&mut self.tool_opts.bones.show_all, "").on_hover_text(crate::i18n::tr(
                     "Off: only the selected mesh's bones and the picked chains show",
                 ));
+            });
+            row(ui, crate::i18n::tr("Lock joints"), |ui| {
+                ui.checkbox(&mut self.tool_opts.bones.lock_joints, "").on_hover_text(
+                    crate::i18n::tr(
+                        "A bone on another bone keeps its joint on it: dragging the joint turns the bone instead of moving it away",
+                    ),
+                );
             });
         });
     }
@@ -1441,6 +1477,28 @@ impl EditorUi {
         });
         if ui.button(crate::i18n::tr("Clear selection")).clicked() {
             self.brush_w.clear();
+        }
+    }
+}
+
+/// One name as a label; several as a "N meshes" button whose menu lists
+/// them, so a big selection does not stretch Tool Details.
+fn name_list(ui: &mut Ui, names: &[String], count: &'static str) {
+    match names {
+        [] => {
+            ui.label("-");
+        }
+        [one] => {
+            ui.label(one);
+        }
+        _ => {
+            ui.menu_button(crate::i18n::trf(count, &[("count", &names.len())]), |ui| {
+                egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    for n in names {
+                        ui.label(n);
+                    }
+                });
+            });
         }
     }
 }

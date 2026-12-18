@@ -724,6 +724,9 @@ mod tests {
             binding: Binding::default(),
             mix: vec![mix],
             bend_positive: vec![bend_positive],
+            softness: 0.0,
+            stretch: false,
+            compress: false,
         }
     }
 
@@ -799,6 +802,31 @@ mod tests {
         p.update();
         assert!(near(first(&p, 0), (0.6, 0.8)), "{:?}", first(&p, 0));
         assert!(near(first(&p, 1), (1.2, 1.6)), "{:?}", first(&p, 1));
+    }
+
+    #[test]
+    fn stretch_reaches_a_far_target_and_softness_eases_in() {
+        let mut c = ik(&[1, 2], 0, 1.0, true);
+        c.stretch = true;
+        let mut p = Puppet::new(arm((3.0, 4.0), c));
+        p.update();
+        // straight at it, both bones stretched half as long again
+        assert!(near(first(&p, 0), (1.5, 2.0)), "{:?}", first(&p, 0));
+        assert!(near(first(&p, 1), (3.0, 4.0)), "{:?}", first(&p, 1));
+        // softness: just inside reach the tip stops short and the elbow bends
+        let mut c = ik(&[1, 2], 0, 1.0, true);
+        c.softness = 0.5;
+        let mut p = Puppet::new(arm((0.0, 1.95), c));
+        p.update();
+        let (tip, elbow) = (first(&p, 1), first(&p, 0));
+        assert!(tip.1 < 1.95 && tip.1 > 1.5, "{tip:?}");
+        assert!(elbow.0.abs() > 1e-3, "{elbow:?}");
+        // a single bone compresses onto a near target
+        let mut c = ik(&[1], 0, 1.0, true);
+        c.compress = true;
+        let mut p = Puppet::new(arm((0.5, 0.0), c));
+        p.update();
+        assert!(near(first(&p, 0), (0.5, 0.0)), "{:?}", first(&p, 0));
     }
 
     #[test]

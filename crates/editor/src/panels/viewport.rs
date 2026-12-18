@@ -2411,6 +2411,7 @@ impl EditorUi {
                         &picked,
                         ROT_RING,
                         self.disp.bone_color,
+                        self.tool_opts.bones.lock_joints,
                     );
                 } else {
                     self.bones.drop_multi(s);
@@ -3138,8 +3139,14 @@ impl EditorUi {
                     // is where the press began, not where the pointer is now
                     let press = ui.ctx().input(|i| i.pointer.press_origin());
                     let at = if resp.drag_started() { press.or(ptr) } else { ptr };
-                    let near_origin =
-                        at.is_some_and(|p| p.distance(o) < 9.0) && self.rot_drag.is_none();
+                    // Lock joints: a bone on a parent bone turns from its
+                    // joint instead of sliding off it
+                    let joint_held = bone_tip.is_some()
+                        && self.tool_opts.bones.lock_joints
+                        && bones::joint_held(s.puppet.model(), di);
+                    let near_origin = at.is_some_and(|p| p.distance(o) < 9.0)
+                        && self.rot_drag.is_none()
+                        && !joint_held;
                     let near_tip = at.is_some_and(|p| p.distance(tip) < 9.0 || on_bone(p))
                         && !near_origin
                         && self.rot_drag.is_none();

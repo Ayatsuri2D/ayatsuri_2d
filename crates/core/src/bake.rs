@@ -509,8 +509,13 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
             x.kind.is_bone() && (warp.get(p as usize).copied().unwrap_or(false) || reflects(x))
         });
         let partial = parent.is_some() && b.inherit != Inherit::Normal;
+        // an IK root that stretches or compresses scales along its length
+        // only, which a rotation deformer can't
+        let scales = plans.iter().any(|p| {
+            p.root == i && model.ik.get(p.constraint).is_some_and(|c| c.stretch || c.compress)
+        });
         if let Some(w) = warp.get_mut(i) {
-            *w = !plain_keyforms(b) || partial || under_bone;
+            *w = !plain_keyforms(b) || partial || under_bone || scales;
         }
     }
 
@@ -607,7 +612,10 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
                 merge(&mut want, &axes_of(model, a), true);
             }
         }
-        if widen(model, &mut out, target, &d.id, &want, true, SAMPLING)? {
+        // an IK chain's warp follows a solve that bends hard: sampled finer
+        // and blended straight between exact keys, as its rotations are
+        let sampling = if in_ik { IK_SAMPLING } else { SAMPLING };
+        if widen(model, &mut out, target, &d.id, &want, true, sampling)? {
             report.notes.push(format!("{}: too many keys for the curve on some axes", d.id));
         }
         let Some(dom) = domains.get(i).copied().flatten() else { continue };
@@ -1395,10 +1403,53 @@ mod tests {
             binding: Binding::default(),
             mix: vec![1.0],
             bend_positive: vec![true],
+            softness: 0.0,
+            stretch: false,
+            compress: false,
         });
         let (_, k, b) = bake("IK chain", &m);
         assert!(k < 1e-4, "{k}");
         assert!(b < 5e-2, "{b}");
+    }
+
+    #[test]
+    fn a_stretching_ik_chain_bakes_to_warps() {
+        // the target (0) moves sideways on P2; the arm (1, 2) reaches for it
+        let mut target = bone(None, 2, &[-1.0, 0.0, 1.0], (1.2, 0.5), 0.0);
+        if let DeformerKind::Bone(b) = &mut target.kind {
+            b.rotation.origins_x = vec![0.4, 3.0, 1.4];
+        }
+        let mut m = model(
+            vec![
+                target,
+                bone(None, 0, &[-1.0, 0.0, 1.0], (0.0, 0.0), 10.0),
+                bone(Some(1), 1, &[-1.0, 0.0, 1.0], (0.0, 1.0), 10.0),
+            ],
+            vec![
+                mesh(Some(1), vec![0.0, 1.0, 0.5, 0.0, 0.0, 0.5], None),
+                mesh(Some(2), vec![0.0, 1.0, 0.5, 0.0, 0.0, 0.5], None),
+            ],
+        );
+        m.ik.push(IkConstraint {
+            id: "IK".into(),
+            bones: vec![1, 2],
+            target: 0,
+            binding: Binding::default(),
+            mix: vec![1.0],
+            bend_positive: vec![true],
+            softness: 0.0,
+            stretch: true,
+            compress: false,
+        });
+        let (out, k, b) = bake("stretching IK chain", &m);
+        // the root scales along its length only: a warp, and so its child
+        assert!(matches!(out.deformers[1].kind, DeformerKind::Warp(_)));
+        assert!(matches!(out.deformers[2].kind, DeformerKind::Warp(_)));
+        assert!(k < 1e-4, "{k}");
+        // grids blend straight between the keys the budget allows, and a
+        // target sweeping far past reach stretches the arm hard between
+        // them: exact on keys, close between
+        assert!(b < 0.3, "{b}");
     }
 
     #[test]
@@ -1457,6 +1508,9 @@ mod tests {
             binding: Binding::default(),
             mix: vec![1.0],
             bend_positive: vec![true],
+            softness: 0.0,
+            stretch: false,
+            compress: false,
         });
         // the runtime plants the foot on the target at every pose
         let mut p = Puppet::new(m.clone());
