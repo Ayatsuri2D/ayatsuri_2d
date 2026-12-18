@@ -2257,6 +2257,9 @@ mod tests {
             binding: Binding::default(),
             mix: vec![1.0],
             bend_positive: vec![true],
+            softness: 0.0,
+            stretch: false,
+            compress: false,
         });
         let tri = [0.1, 0.2, 0.6, -0.3, -0.4, 0.5];
         let mesh = |id: &str, parent: Option<u32>, skin: Option<Skin>| ArtMesh {

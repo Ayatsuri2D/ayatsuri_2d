@@ -252,6 +252,9 @@ mod tests {
             binding: Binding::default(),
             mix: vec![0.75],
             bend_positive: vec![false],
+            softness: 0.25,
+            stretch: true,
+            compress: false,
         });
         model.bone_switches.push(crate::model::BoneSwitch {
             id: "Arm".into(),
@@ -277,6 +280,7 @@ mod tests {
         let ik = &back.model.ik[0];
         assert_eq!((ik.id.as_str(), ik.bones.as_slice(), ik.target), ("Reach", &[0u32][..], 0));
         assert_eq!((ik.mix.clone(), ik.bend_positive.clone()), (vec![0.75], vec![false]));
+        assert_eq!((ik.softness, ik.stretch, ik.compress), (0.25, true, false));
         assert_eq!(
             (b.scales_y.clone(), b.shears_x.clone(), b.shears_y.clone()),
             (vec![0.5], vec![10.0], vec![-5.0])

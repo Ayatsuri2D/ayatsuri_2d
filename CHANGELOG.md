@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+### Added
+- **New IK, Spine style.** Pick the bones of one chain (any order) and
+  Add IK: a target bone is made at the last bone's tip, at the top
+  level, named after it, and picked, so dragging it moves the arm.
+  Picking a target bone last still reaches for that one.
+- **Softness, Stretch and Compress** on IK, in the Inspector. Softness
+  (px) eases a chain of two bones or more into full reach so the elbow
+  does not snap straight. Stretch lengthens the chain past full reach so
+  its tip stays on the target; Compress shrinks a single bone when the
+  target is nearer than its tip. A stretching or compressing chain
+  exports to moc3 and cmo3 as warps: exact at the baked keys, close
+  between them.
+- **Lock joints** (Tool Details, Bone tool, on by default): the arrow no
+  longer slides a bone's joint off its parent bone; dragging the joint
+  turns the bone instead. Root bones still move.
+
 ## 0.6.5 (2026-12-18)
 ### Added
 

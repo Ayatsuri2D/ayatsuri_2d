@@ -232,6 +232,9 @@ struct IkScratch {
     owns: Vec<deform::Bone>,
     turns: Vec<f32>,
     joints: Vec<(Vec2, f32)>,
+    /// The scale the chain's root takes along its length (stretch and
+    /// compress); 1 for none.
+    stretch: f32,
 }
 
 #[derive(Default)]
@@ -445,6 +448,7 @@ impl Puppet {
                 owns: Vec::new(),
                 turns: Vec::new(),
                 joints: Vec::new(),
+                stretch: 1.0,
             },
             skinning: bones::Skinning::default(),
             mesh_pos: vec![0.0; pos_total],
@@ -1349,8 +1353,14 @@ impl Puppet {
                         own.angle += given;
                     }
                     if let Some(pi) = self.ik.iter().position(|p| p.root == di) {
+                        ik_scratch.stretch = 1.0;
                         if self.solve_ik(pi, &own, &mut ik_scratch).is_none() {
                             ik_scratch.turns.clear();
+                            ik_scratch.stretch = 1.0;
+                        }
+                        let stretch = ik_scratch.stretch;
+                        if stretch.is_finite() && stretch != 1.0 {
+                            own.scale_y *= stretch;
                         }
                         let turns = &ik_scratch.turns;
                         let root_turn = turns.first().copied().unwrap_or(0.0);
@@ -1446,7 +1456,9 @@ impl Puppet {
         if plan.chain.len() >= 3 {
             return self.solve_long_ik(plan, own, target, mix, sc);
         }
-        let (root_turn, child_turn) = self.solve_short_ik(plan, own, target, mix, bend, sc)?;
+        let (root_turn, child_turn, stretch) =
+            self.solve_short_ik(plan, own, target, mix, bend, sc)?;
+        sc.stretch = stretch;
         sc.turns.clear();
         sc.turns.extend_from_slice(&[root_turn, child_turn]);
         Some(())
@@ -1581,10 +1593,28 @@ impl Puppet {
         sc.turns.clear();
         sc.turns.resize(plan.chain.len(), 0.0);
         let (owns, turns, joints) = (&sc.owns, &mut sc.turns, &mut sc.joints);
-        ik::ccd(turns, joints, target, |t, j| self.chain_pose(&plan.chain, owns, t, j))?;
+        // the chain as keyed: where it starts and how far it reaches
+        let tip = self.chain_pose(&plan.chain, owns, turns, joints)?;
+        let start = joints.first()?.0;
+        let mut reach = 0.0f32;
+        for w in joints.windows(2) {
+            if let [a, b] = w {
+                reach += (b.0.x - a.0.x).hypot(b.0.y - a.0.y);
+            }
+        }
+        if let Some(last) = joints.last() {
+            reach += (tip.x - last.0.x).hypot(tip.y - last.0.y);
+        }
+        let c = self.model.ik.get(plan.constraint)?;
+        let past = (target.x - start.x).hypot(target.y - start.y) > reach;
+        // stretching goes straight at the target; else softness eases in
+        let aim_at =
+            if c.stretch && past { target } else { ik::soften(start, target, reach, c.softness) };
+        ik::ccd(turns, joints, aim_at, |t, j| self.chain_pose(&plan.chain, owns, t, j))?;
         for t in turns.iter_mut() {
             *t *= mix;
         }
+        sc.stretch = ik::stretch_factor(start, target, reach, c.stretch, false, mix);
         Some(())
     }
 
@@ -1598,9 +1628,10 @@ impl Puppet {
         mix: f32,
         bend: bool,
         sc: &mut IkScratch,
-    ) -> Option<(f32, f32)> {
+    ) -> Option<(f32, f32, f32)> {
         let values = &self.values;
         let eps = &self.eps;
+        let c = self.model.ik.get(plan.constraint)?;
         let root = self.resolve_bone_at(plan.root, own);
         let joint = v2(root.map.tx, root.map.ty);
         // +1, or -1 when the frame the bone resolves into reflects
@@ -1612,7 +1643,13 @@ impl Puppet {
         let Some(ci) = plan.child else {
             let dir = v2(root.map.m01, root.map.m11);
             let turn = ik::aim(joint, dir, target)?;
-            return Some((root_sign * mix * turn.to_degrees(), 0.0));
+            let length = match &self.model.deformers.get(plan.root)?.kind {
+                DeformerKind::Bone(b) => b.length,
+                _ => 0.0,
+            };
+            let reach = (dir.x * length).hypot(dir.y * length);
+            let stretch = ik::stretch_factor(joint, target, reach, c.stretch, c.compress, mix);
+            return Some((root_sign * mix * turn.to_degrees(), 0.0, stretch));
         };
         let d = self.model.deformers.get(ci)?;
         let DeformerKind::Bone(b) = &d.kind else { return None };
@@ -1645,9 +1682,16 @@ impl Puppet {
                 | deform::Inherit::NoScale
                 | deform::Inherit::NoScaleOrReflection
         );
-        let (r, k) = ik::two_bone(joint, elbow, tip, target, bend, follows)?;
+        let reach =
+            (elbow.x - joint.x).hypot(elbow.y - joint.y) + (tip.x - elbow.x).hypot(tip.y - elbow.y);
+        let past = (target.x - joint.x).hypot(target.y - joint.y) > reach;
+        // stretching goes straight at the target; else softness eases in
+        let aim_at =
+            if c.stretch && past { target } else { ik::soften(joint, target, reach, c.softness) };
+        let (r, k) = ik::two_bone(joint, elbow, tip, aim_at, bend, follows)?;
         let child_sign = sign(&child.map, &child_own);
-        Some((root_sign * mix * r.to_degrees(), child_sign * mix * k.to_degrees()))
+        let stretch = ik::stretch_factor(joint, target, reach, c.stretch, false, mix);
+        Some((root_sign * mix * r.to_degrees(), child_sign * mix * k.to_degrees(), stretch))
     }
 
     fn update_meshes(&mut self) {

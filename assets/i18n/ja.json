@@ -1914,5 +1914,14 @@
   "Open or create a scene on the Timeline to add controllers.": "コントローラーを追加するには、タイムラインでシーンを開くか作成してください。",
   "To add a controller, pick Add single-point or Add direction controller in Tool Details.": "コントローラーを追加するには、ツール詳細で「単点コントローラーを追加」または「方向コントローラーを追加」を選んでください。",
   "Tick the controller's parameters in Properties first.": "先にプロパティでコントローラーのパラメータにチェックを入れてください。",
-  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "このコントローラーのパラメータは物理演算で動いています。ドラッグするには物理演算をオフにするか、物理演算で動かないパラメータにチェックを入れてください。"
+  "Physics drives this controller's parameters. Turn Physics off to drag it, or tick parameters physics does not drive.": "このコントローラーのパラメータは物理演算で動いています。ドラッグするには物理演算をオフにするか、物理演算で動かないパラメータにチェックを入れてください。",
+  "Lock joints": "関節をロック",
+  "A bone on another bone keeps its joint on it: dragging the joint turns the bone instead of moving it away": "ボーンの子ボーンは関節が親から離れません。関節をドラッグすると、離れずにボーンが回転します",
+  "Pick the chain's bones and Add IK makes a target at the last one's tip; or pick a target bone last": "チェーンのボーンを選んでIKを追加すると、最後のボーンの先端にターゲットを作ります。ターゲットのボーンを最後に選ぶこともできます",
+  "Softness": "ソフトネス",
+  "How far short of full reach the elbow starts easing straight, so it does not snap": "伸び切る手前のどこからひじがゆっくり伸びるか。急に伸び切るのを防ぎます",
+  "Stretch": "ストレッチ",
+  "Past full reach the chain stretches so its tip stays on the target": "届かない位置ではチェーンが伸びて、先端がターゲットに付いたままになります",
+  "Compress": "圧縮",
+  "The bone shrinks when the target is nearer than its tip": "ターゲットが先端より近いとボーンが縮みます"
 }
