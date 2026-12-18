@@ -98,6 +98,20 @@
     <keyword>animation</keyword>
   </keywords>
   <releases>
+    <release version="0.6.5" date="2026-12-18">
+      <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.5</url>
+      <description>
+        <p>New:</p>
+        <ul>
+          <li>Bone workflows</li>
+          <li>Indonesian.</li>
+          <li>Deform Brush types and shapes (#86).</li>
+          <li>Parameter controllers.</li>
+          <li>Physics presets of your own.</li>
+          <li>Keys on several parameters at once</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.4" date="2026-12-04">
       <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.4</url>
       <description>
