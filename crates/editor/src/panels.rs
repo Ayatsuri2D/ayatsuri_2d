@@ -6336,6 +6336,14 @@ mod palette_pick_tests {
         // a mesh selection does not count as a deformer pick
         ed.selected = Some(Sel::Mesh(0));
         assert!(def_group(ed.selected, &ed.def_pick).is_empty());
+        // and one click on a deformer row takes over from a picked mesh,
+        // with nothing to clear on the canvas first
+        ed.multi_sel = vec![0];
+        ed.part_pick = vec![3];
+        ed.pick_def_rows(7, false, false, &order);
+        assert!(ed.selected == Some(Sel::Deformer(7)) && ed.def_pick == vec![7]);
+        assert!(ed.multi_sel.is_empty() && ed.part_pick.is_empty());
+        assert!(ed.selection_meshes().is_empty());
     }
 
     #[test]
