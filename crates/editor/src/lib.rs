@@ -13,6 +13,7 @@ mod audio;
 mod bend_path;
 mod breath;
 mod brush;
+mod clip_keys;
 mod color_pick;
 mod diagnose;
 mod discord;

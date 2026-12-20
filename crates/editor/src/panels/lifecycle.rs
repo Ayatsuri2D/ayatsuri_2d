@@ -11,9 +11,11 @@ impl EditorUi {
     }
 
     /// Before egui reads this frame's input: a pen taken through the
-    /// Wayland tablet protocol joins it as pointer events (see `pen`).
+    /// Wayland tablet protocol joins it as pointer events (see `pen`), and
+    /// Ctrl+Shift+C and the like get their key press back (see `clip_keys`).
     pub fn pen_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.pen.feed(ctx, raw);
+        self.clip_keys.feed(raw, ctx.egui_wants_keyboard_input());
     }
 
     /// The app shell calls this after catching a panic out of `ui`: the
