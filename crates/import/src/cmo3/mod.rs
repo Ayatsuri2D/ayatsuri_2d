@@ -445,6 +445,84 @@ mod tests {
     }
 
     #[test]
+    fn blend_shapes_go_into_a_project() {
+        use ayatsuri_format::model::*;
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        model.parameters.push(Parameter {
+            id: "ParamSmile".into(),
+            min: -1.0,
+            max: 1.0,
+            default: 0.0,
+            repeat: false,
+            decimals: 3,
+            blend_shape: true,
+        });
+        let p = (model.parameters.len() - 1) as u32;
+        // the mesh is shaped at both ends, its positions only
+        let mesh = &mut model.art_meshes[0];
+        let moved: Vec<f32> = mesh.positions.iter().map(|v| v + 0.01).collect();
+        mesh.blend_shapes.push(BlendShape {
+            parameter: p,
+            keys: vec![-1.0, 1.0],
+            positions: [moved.clone(), moved].concat(),
+            ..Default::default()
+        });
+        let normal = mesh.positions.len() / (mesh.vertex_count as usize * 2);
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "shapes",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        assert!(xml.contains("v=\"MORPH_TARGET\""), "the parameter is a blend shape one");
+        assert_eq!(xml.matches("<KeyFormMorphTarget>").count(), 2, "one per key");
+        assert!(xml.contains("keyValue\">-1.0<") && xml.contains("keyValue\">1.0<"));
+        // the shape's forms follow the grid's in the mesh's keyforms
+        let forms = xml.matches("<CArtMeshForm>").count();
+        assert_eq!(forms, normal + 2);
+        assert!(xml.contains("targetVersionNo\">5000000<"), "blend shapes need no 5.3 target");
+        // and they come back in
+        let back = from_cmo3(&bytes, "shapes").unwrap();
+        let m = &back.imported.model;
+        let p = m.parameters.iter().position(|x| x.id == "ParamSmile").expect("the parameter");
+        assert!(m.parameters[p].blend_shape);
+        let shape = &m.art_meshes[0].blend_shapes;
+        assert_eq!(shape.len(), 1);
+        assert_eq!((shape[0].parameter, shape[0].keys.clone()), (p as u32, vec![-1.0, 1.0]));
+        let want = &model.art_meshes[0].blend_shapes[0].positions;
+        assert_eq!(shape[0].positions.len(), want.len());
+        let off =
+            shape[0].positions.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off < 1e-3, "positions survive, off by {off}");
+    }
+
+    #[test]
     fn bones_go_into_a_project_baked() {
         use ayatsuri_format::model::*;
         let layer = |name: &str, x, y, rgba: [u8; 4]| crate::layers::Layer {

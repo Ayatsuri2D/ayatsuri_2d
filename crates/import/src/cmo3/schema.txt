@@ -676,7 +676,7 @@ class KeyFormMorphTarget 2
  field editBaseParameterMap 2 MorphTargetEditBaseParameterMap
  field keyValue 2 f
  field keyformGuid 2 CFormGuid
- field owner 2 CWarpDeformerSource
+ field owner 2 CArtMeshSource CRotationDeformerSource CWarpDeformerSource
  field parameterGuid 2 CParameterGuid
 class KeyFormMorphTargetSet 272
  field _morphTargets 272 carray_list

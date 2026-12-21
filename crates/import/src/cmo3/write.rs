@@ -13,8 +13,10 @@
 
 use std::collections::HashMap;
 
+use ayatsuri_core::blendshape::Channel;
+use ayatsuri_core::edit::Target;
 use ayatsuri_format::model::{
-    AlphaBlend, Blend, BoneData, ColorBlend, DeformerKind, Model, PhysicsIo, flags,
+    AlphaBlend, Blend, BlendShape, BoneData, ColorBlend, DeformerKind, Model, PhysicsIo, flags,
 };
 
 use super::caffw;
@@ -341,6 +343,41 @@ fn coords(slot: usize, lens: &[usize]) -> Vec<usize> {
 }
 
 /// Everything the object builders share.
+/// A blend shape key's whole value on `channel`: the key's own block of
+/// `width` floats, or the object's base when the shape leaves the channel
+/// alone (Cubism stores every key as the object's full form).
+fn shape_value(
+    model: &Model,
+    target: Target,
+    shape: &BlendShape,
+    channel: Channel,
+    key: usize,
+    width: usize,
+) -> Vec<f32> {
+    match channel.of(shape).get(key * width..(key + 1) * width) {
+        Some(v) if !v.is_empty() => v.to_vec(),
+        _ => ayatsuri_core::shapes::base(model, target, channel).unwrap_or_default(),
+    }
+}
+
+/// Every key of `shapes` with a fresh form guid for it: (shape, key index,
+/// parameter guid, key value, form guid). A shape on a parameter the
+/// export has no guid for is left out.
+fn shape_keys<'s>(
+    w: &mut W,
+    shapes: &'s [BlendShape],
+    param_guids: &[usize],
+) -> Vec<(&'s BlendShape, usize, usize, f32, usize)> {
+    let mut out = Vec::new();
+    for shape in shapes {
+        let Some(&pg) = param_guids.get(shape.parameter as usize) else { continue };
+        for (j, &key) in shape.keys.iter().enumerate() {
+            out.push((shape, j, pg, key, w.guid("CFormGuid", "Key [  ]")));
+        }
+    }
+    out
+}
+
 struct W {
     t: Tree,
     ids: Ids,
@@ -468,7 +505,7 @@ impl W {
         parent: Option<usize>,
         grid: usize,
         extensions: &[usize],
-    ) -> usize {
+    ) -> (usize, usize) {
         let c = self.t.obj("ACParameterControllableSource");
         self.t.s(c, "localName", name);
         self.t.b(c, "isVisible", visible);
@@ -479,7 +516,7 @@ impl W {
         }
         self.t.set(c, "keyformGridSource", grid);
         let morph = self.t.obj("KeyFormMorphTargetSet");
-        self.t.list(morph, "carray_list", "_morphTargets");
+        let targets = self.t.list(morph, "carray_list", "_morphTargets");
         let cons = self.t.obj("MorphTargetBlendWeightConstraintSet");
         self.t.list(cons, "carray_list", "_constraints");
         self.t.set(morph, "blendWeightConstraintSet", cons);
@@ -490,7 +527,29 @@ impl W {
         }
         self.t.null(c, "internalColor_direct_argb");
         self.label(c);
-        c
+        (c, targets)
+    }
+
+    /// One blend shape key of `owner`: the form at `form_guid` is the
+    /// object's whole shape at that key, as Cubism stores it, and it sits in
+    /// the owner's keyforms after the grid's.
+    fn morph_target(
+        &mut self,
+        list: usize,
+        param: usize,
+        key: f32,
+        form_guid: usize,
+        owner: usize,
+    ) {
+        let t = self.t.obj("KeyFormMorphTarget");
+        self.t.set(t, "parameterGuid", param);
+        self.t.f(t, "keyValue", key);
+        self.t.set(t, "keyformGuid", form_guid);
+        self.t.set(t, "owner", owner);
+        let base = self.t.obj("MorphTargetEditBaseParameterMap");
+        self.t.null(base, "baseParameterMap");
+        self.t.set(t, "editBaseParameterMap", base);
+        self.t.push(list, t);
     }
 
     /// A keyform grid over the binding axes: one KeyformOnGrid per slot,
@@ -1087,7 +1146,8 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         };
         let (grid, form_guids) = w.grid(&axes, &param_guids, slots);
         let name = name_or(x.deformer_names, i, &d.id);
-        let ctrl = w.controllable(&name, d.visible, Some(part_guid(d.parent_part)), grid, &[]);
+        let (ctrl, morphs) =
+            w.controllable(&name, d.visible, Some(part_guid(d.parent_part)), grid, &[]);
         let dsrc = w.t.obj("ACDeformerSource");
         w.t.set(dsrc, "super", ctrl);
         if let Some(&g) = deformer_guids.get(i) {
@@ -1120,6 +1180,21 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
                     let pts = convert(space, pts);
                     w.t.floats(form, "positions", &pts);
                     w.t.push(forms, form);
+                }
+                let target = Target::Deformer(i);
+                for (shape, j, pg, key, g) in shape_keys(&mut w, &d.blend_shapes, &param_guids) {
+                    let at = |ch, width| shape_value(model, target, shape, ch, j, width);
+                    let form = w.t.obj("CWarpDeformerForm");
+                    let df = w.t.obj("ACDeformerForm");
+                    let acf = w.ac_form(g, node);
+                    w.t.set(df, "super", acf);
+                    w.t.f(df, "opacity", at(Channel::Opacity, 1).first().copied().unwrap_or(1.0));
+                    w.colors(df, coord, &at(Channel::Multiply, 3), &at(Channel::Screen, 3), 0);
+                    w.t.set(form, "super", df);
+                    let pts = convert(space, &at(Channel::Positions, per));
+                    w.t.floats(form, "positions", &pts);
+                    w.t.push(forms, form);
+                    w.morph_target(morphs, pg, key, g, node);
                 }
                 spaces.push(Space::Warp);
             }
@@ -1156,6 +1231,40 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
                     w.colors(df, coord, &d.multiply, &d.screen, s);
                     w.t.set(form, "super", df);
                     w.t.push(forms, form);
+                }
+                let target = Target::Deformer(i);
+                for (shape, j, pg, key, g) in shape_keys(&mut w, &d.blend_shapes, &param_guids) {
+                    let at = |ch, width| shape_value(model, target, shape, ch, j, width);
+                    let one = |ch, d: f32| at(ch, 1).first().copied().unwrap_or(d);
+                    let (ox, oy) = (
+                        to_px(space, one(Channel::OriginX, 0.0), c.origin_x),
+                        to_px(space, one(Channel::OriginY, 0.0), c.origin_y),
+                    );
+                    let form = w.t.obj_with(
+                        "CRotationDeformerForm",
+                        &[
+                            ("angle", fmt_f(one(Channel::Angle, 0.0))),
+                            ("originX", fmt_f(ox)),
+                            ("originY", fmt_f(oy)),
+                            ("scale", fmt_f(one(Channel::Scale, 1.0))),
+                            (
+                                "isReflectX",
+                                r.reflect_x.first().copied().unwrap_or(false).to_string(),
+                            ),
+                            (
+                                "isReflectY",
+                                r.reflect_y.first().copied().unwrap_or(false).to_string(),
+                            ),
+                        ],
+                    );
+                    let df = w.t.obj("ACDeformerForm");
+                    let acf = w.ac_form(g, node);
+                    w.t.set(df, "super", acf);
+                    w.t.f(df, "opacity", one(Channel::Opacity, 1.0));
+                    w.colors(df, coord, &at(Channel::Multiply, 3), &at(Channel::Screen, 3), 0);
+                    w.t.set(form, "super", df);
+                    w.t.push(forms, form);
+                    w.morph_target(morphs, pg, key, g, node);
                 }
                 w.t.f(node, "handleLengthOnCanvas", 400.0);
                 w.t.f(node, "circleRadiusOnCanvas", 400.0 / 3.0);
@@ -1357,7 +1466,7 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         let per = n * 2;
         let slots = m.positions.len().checked_div(per).unwrap_or(0).max(1);
         let (grid, form_guids) = w.grid(&axes, &param_guids, slots);
-        let ctrl = w.controllable(
+        let (ctrl, morphs) = w.controllable(
             &name,
             m.visible,
             Some(part_guid(m.parent_part)),
@@ -1403,6 +1512,26 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
             let pts = convert(space, pts);
             w.t.floats(form, "positions", &pts);
             w.t.push(forms, form);
+        }
+        // a blend shape does not move the mesh in the draw order: its keys
+        // keep the order at the defaults
+        let base_order = ayatsuri_core::shapes::base(model, Target::ArtMesh(k), Channel::DrawOrder)
+            .and_then(|v| v.first().copied())
+            .unwrap_or_else(|| m.draw_orders.first().copied().unwrap_or(500.0));
+        for (shape, j, pg, key, g) in shape_keys(&mut w, &m.blend_shapes, &param_guids) {
+            let at = |ch, width| shape_value(model, Target::ArtMesh(k), shape, ch, j, width);
+            let form = w.t.obj("CArtMeshForm");
+            let df = w.t.obj("ACDrawableForm");
+            let acf = w.ac_form(g, node);
+            w.t.set(df, "super", acf);
+            w.t.i(df, "drawOrder", base_order.round() as i64);
+            w.t.f(df, "opacity", at(Channel::Opacity, 1).first().copied().unwrap_or(1.0));
+            w.colors(df, coord, &at(Channel::Multiply, 3), &at(Channel::Screen, 3), 0);
+            w.t.set(form, "super", df);
+            let pts = convert(space, &at(Channel::Positions, per));
+            w.t.floats(form, "positions", &pts);
+            w.t.push(forms, form);
+            w.morph_target(morphs, pg, key, g, node);
         }
         w.t.floats(node, "positions", px);
         let uvs: Vec<f32> = px
@@ -1501,7 +1630,7 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
             binding.axes.iter().map(|a| (a.parameter as usize, a.keys.clone())).collect();
         let (grid, form_guids) = w.grid(&axes, &param_guids, orders.len().max(1));
         let parent = if is_root { None } else { Some(part_guid(parent_of_this)) };
-        let ctrl = w.controllable(&name, visible, parent, grid, &[]);
+        let (ctrl, _) = w.controllable(&name, visible, parent, grid, &[]);
         w.t.set(node, "super", ctrl);
         let g = if is_root {
             root_part_guid
@@ -1619,7 +1748,7 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         w.t.b(ps, "isRepeat", p.repeat);
         let pid = w.t.obj_with("CParameterId", &[("idstr", p.id.clone())]);
         w.t.set(ps, "id", pid);
-        w.t.enum_v(ps, "Type", "paramType", "NORMAL");
+        w.t.enum_v(ps, "Type", "paramType", if p.blend_shape { "MORPH_TARGET" } else { "NORMAL" });
         w.t.s(ps, "name", &name_or(x.param_names, i, &p.id));
         w.t.s(ps, "description", "");
         w.t.b(ps, "combined", false);

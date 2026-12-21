@@ -10,8 +10,8 @@
 // pixels per unit there; under a warp the 0..1 grid space is shared.
 
 use ayatsuri_format::model::{
-    Binding, BindingAxis, Deformer, DeformerKind, Model, Parameter, PhysicsGroup, PhysicsInput,
-    PhysicsOutput, PhysicsRange, PhysicsRig, RotationData, WarpData,
+    Binding, BindingAxis, BlendShape, Deformer, DeformerKind, Model, Parameter, PhysicsGroup,
+    PhysicsInput, PhysicsOutput, PhysicsRange, PhysicsRig, RotationData, WarpData,
 };
 
 use super::extract::{self, Extract, Form};
@@ -80,6 +80,50 @@ fn binding_of(
         })
         .collect();
     Ok((Binding { axes, curves: Vec::new() }, slots))
+}
+
+/// An object's blend shapes from its shape keys: one per parameter, in the
+/// order the file names them, keys rising. `fill` adds one key's form to
+/// the shape. A key at 0.0 is the base and holds no keyform, so it is left
+/// out, as is a parameter the model does not have.
+fn shapes_of(
+    keys: &[(String, f32, Form)],
+    param_ids: &[String],
+    mut fill: impl FnMut(&mut BlendShape, &Form) -> Result<(), String>,
+) -> Result<Vec<BlendShape>, String> {
+    let mut order: Vec<&str> = Vec::new();
+    for (p, _, _) in keys {
+        if !order.contains(&p.as_str()) {
+            order.push(p);
+        }
+    }
+    let mut out = Vec::new();
+    for p in order {
+        let Some(at) = param_ids.iter().position(|x| x == p) else { continue };
+        let mut ks: Vec<(f32, &Form)> =
+            keys.iter().filter(|(q, k, _)| q == p && *k != 0.0).map(|(_, k, f)| (*k, f)).collect();
+        ks.sort_by(|a, b| a.0.total_cmp(&b.0));
+        ks.dedup_by(|a, b| a.0 == b.0);
+        if ks.is_empty() {
+            continue;
+        }
+        let mut shape = BlendShape { parameter: at as u32, ..Default::default() };
+        for (k, f) in ks {
+            shape.keys.push(k);
+            shape.opacities.push(f.opacity);
+            shape.multiply.extend(f.multiply);
+            shape.screen.extend(f.screen);
+            fill(&mut shape, f)?;
+        }
+        if shape.multiply.iter().all(|&v| v == 1.0) {
+            shape.multiply.clear();
+        }
+        if shape.screen.iter().all(|&v| v == 0.0) {
+            shape.screen.clear();
+        }
+        out.push(shape);
+    }
+    Ok(out)
 }
 
 /// An object's multiply and screen colour pools from its forms (three
@@ -207,7 +251,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
             default: p.default,
             repeat: p.repeat,
             decimals: p.decimals,
-            blend_shape: false,
+            blend_shape: p.blend_shape,
         });
         param_names.push(p.name.clone());
         if p.folder.is_empty() {
@@ -303,6 +347,32 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
                 DeformerKind::Rotation(r)
             }
         };
+        let blend_shapes = match &kind {
+            DeformerKind::Warp(wd) => {
+                let per = ((wd.rows + 1) * (wd.cols + 1) * 2) as usize;
+                shapes_of(&d.shapes, &param_ids, |s, f| {
+                    let pts = convert(space, &f.positions);
+                    if pts.len() != per {
+                        return Err(format!(
+                            "{}: a blend shape key has {} values",
+                            d.id,
+                            pts.len()
+                        ));
+                    }
+                    s.positions.extend(pts);
+                    Ok(())
+                })
+            }
+            _ => shapes_of(&d.shapes, &param_ids, |s, f| {
+                let (ox, oy) = to(space, f.origin[0], f.origin[1]);
+                s.angles.push(f.angle);
+                s.origins_x.push(ox);
+                s.origins_y.push(oy);
+                s.scales.push(f.scale);
+                Ok(())
+            }),
+        }
+        .map_err(err)?;
         model.deformers.push(Deformer {
             id: d.id.clone(),
             parent_part: part_index(&d.parts),
@@ -313,7 +383,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
             kind,
             multiply: colors_of(&d.forms, &slots, n).0,
             screen: colors_of(&d.forms, &slots, n).1,
-            blend_shapes: Vec::new(),
+            blend_shapes,
         });
     }
 
@@ -391,6 +461,15 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
         am.draw_orders = draw_orders;
         let n_kf = am.opacities.len();
         (am.multiply, am.screen) = colors_of(&m.forms, &slots, n_kf);
+        am.blend_shapes = shapes_of(&m.shapes, &param_ids, |s, f| {
+            let pts = convert(space, &f.positions);
+            if pts.len() != per {
+                return Err(format!("{}: a blend shape key has {} values", m.id, pts.len()));
+            }
+            s.positions.extend(pts);
+            Ok(())
+        })
+        .map_err(err)?;
         am.parent_deformer = parent;
         am.id = m.id.clone();
         // Cubism's eye toggle is a view setting; hidden meshes still export

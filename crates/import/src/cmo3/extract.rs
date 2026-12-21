@@ -82,6 +82,8 @@ pub struct Mesh {
     pub clip: Vec<usize>,
     pub bindings: Vec<Binding>,
     pub forms: Vec<Form>,
+    /// Blend shape keys: parameter id, key value and the whole form there.
+    pub shapes: Vec<(String, f32, Form)>,
     /// Blend, double sided and inverted mask, as the model's mesh flags.
     pub flags: u8,
     /// Colour and alpha blend.
@@ -110,6 +112,8 @@ pub struct Deformer {
     pub kind: DeformerKind,
     pub bindings: Vec<Binding>,
     pub forms: Vec<Form>,
+    /// Blend shape keys: parameter id, key value and the whole form there.
+    pub shapes: Vec<(String, f32, Form)>,
 }
 
 pub struct Param {
@@ -120,6 +124,8 @@ pub struct Param {
     pub default: f32,
     pub repeat: bool,
     pub decimals: i32,
+    /// Cubism's MORPH_TARGET type: the parameter drives blend shapes.
+    pub blend_shape: bool,
     pub folder: String,
     pub folder_rank: i64,
 }
@@ -210,6 +216,35 @@ impl Ctx<'_> {
                 [doc.attr(g, "xs.ref").map(str::to_string), doc.uuid_of(g)].into_iter().flatten()
             {
                 out.entry(key).or_insert(f);
+            }
+        }
+        out
+    }
+
+    /// A controllable's blend shape keys: (parameter id, key value, form
+    /// node). The forms sit in the object's keyforms after the grid's.
+    fn morph_targets(&self, ctrl: usize, src: usize) -> Vec<(String, f32, usize)> {
+        let doc = self.doc;
+        let own = self.own_forms(src);
+        let mut out = Vec::new();
+        let Some(set) = doc.field(ctrl, "keyformMorphTargetSet") else { return out };
+        let Some(list) = doc.field_raw(set, "_morphTargets") else { return out };
+        for t in doc.items(list) {
+            let Some(param) = doc
+                .uuid_field(t, "parameterGuid")
+                .and_then(|u| self.param_of_uuid.get(&u).cloned())
+            else {
+                continue;
+            };
+            let key = doc.float_field(t, "keyValue").unwrap_or(0.0);
+            let Some(fg) = doc.field_raw(t, "keyformGuid") else { continue };
+            let form = doc
+                .attr(fg, "xs.ref")
+                .and_then(|r| own.get(r).copied())
+                .or_else(|| doc.uuid_of(fg).and_then(|u| own.get(&u).copied()))
+                .or_else(|| guid_key(doc, fg).and_then(|k| self.forms_by_guid.get(&k).copied()));
+            if let Some(f) = form {
+                out.push((param, key, f));
             }
         }
         out
@@ -435,8 +470,7 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 doc.field(dsrc, "id").and_then(|i| doc.attr(i, "idstr")).unwrap_or("").to_string();
             let (bindings, kfs) = cx.keyforms(ctrl, el);
             let is_warp = tag == "CWarpDeformerSource";
-            let mut forms = Vec::new();
-            for (coords, form) in kfs {
+            let parse = |coords: Vec<usize>, form: usize| {
                 let (opacity, _) = cx.form_common(form);
                 let (multiply, screen) = cx.form_colors(form);
                 let mut f = Form {
@@ -466,8 +500,14 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                         doc.attr(form, "isReflectY") == Some("true"),
                     ];
                 }
-                forms.push(f);
-            }
+                f
+            };
+            let forms: Vec<Form> = kfs.into_iter().map(|(c, f)| parse(c, f)).collect();
+            let shapes: Vec<(String, f32, Form)> = cx
+                .morph_targets(ctrl, el)
+                .into_iter()
+                .map(|(p, k, f)| (p, k, parse(Vec::new(), f)))
+                .collect();
             let kind = if is_warp {
                 DeformerKind::Warp {
                     cols: doc.int_field(el, "col").unwrap_or(1).max(1) as u32,
@@ -492,6 +532,7 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 kind,
                 bindings,
                 forms,
+                shapes,
             });
         }
     }
@@ -563,6 +604,8 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             default: doc.float_field(el, "defaultValue").unwrap_or(0.0),
             repeat: doc.bool_field(el, "isRepeat", false),
             decimals: doc.int_field(el, "decimalPlaces").unwrap_or(3) as i32,
+            blend_shape: doc.field(el, "paramType").and_then(|t| doc.attr(t, "v"))
+                == Some("MORPH_TARGET"),
             folder,
             folder_rank,
         });
@@ -772,11 +815,10 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             continue;
         };
         let (bindings, kfs) = cx.keyforms(ctrl, el);
-        let mut forms = Vec::new();
-        for (coords, form) in kfs {
+        let parse = |coords: Vec<usize>, form: usize| {
             let (opacity, draw_order) = cx.form_common(form);
             let (multiply, screen) = cx.form_colors(form);
-            forms.push(Form {
+            Form {
                 coords,
                 opacity,
                 multiply,
@@ -787,8 +829,14 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 origin: [0.0, 0.0],
                 scale: 1.0,
                 reflect: [false, false],
-            });
-        }
+            }
+        };
+        let forms: Vec<Form> = kfs.into_iter().map(|(c, f)| parse(c, f)).collect();
+        let shapes: Vec<(String, f32, Form)> = cx
+            .morph_targets(ctrl, el)
+            .into_iter()
+            .map(|(p, k, f)| (p, k, parse(Vec::new(), f)))
+            .collect();
         let triangles: Vec<u16> =
             doc.ints(indices).iter().map(|&v| v.clamp(0, u16::MAX as i64) as u16).collect();
         raws.push(Raw {
@@ -804,6 +852,7 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 clip: Vec::new(),
                 bindings,
                 forms,
+                shapes,
                 flags: mesh_flags,
                 blend,
             },

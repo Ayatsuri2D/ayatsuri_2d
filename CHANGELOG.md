@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+### Fixed
+- **Blend shapes in Cubism projects.** Exporting a .cmo3 dropped every
+  blend shape, and opening one left them out too. Blend shape parameters,
+  and the blend shapes on art meshes, warp and rotation deformers, now go
+  out and come back in.
+
 ## 0.6.6 (2026-12-21)
 ### Added
 - **New IK, Spine style.** Pick the bones of one chain (any order) and
