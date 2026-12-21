@@ -11,6 +11,13 @@
   mode, listed in the log.
 
 ### Fixed
+- **IDs in Cubism projects.** Cubism Editor refuses an ID with a space,
+  a symbol or a letter outside ASCII (`X1 Hair`, `R_Eye_60°`) and renames
+  it on load, where two renames can clash and keyforms end up on the
+  wrong parameter: a warped face. Exported IDs now use letters, digits
+  and `_` only and never repeat; the old ID stays as the name.
+- **A parameter in two folders** is written in the first one only, as
+  Cubism Editor expects.
 - **Blend shapes in Cubism projects.** Exporting a .cmo3 dropped every
   blend shape, and opening one left them out too. Blend shape parameters,
   and the blend shapes on art meshes, warp and rotation deformers, now go

@@ -894,11 +894,123 @@ pub fn to_cmo3_for(x: &Cmo3Export, editor: Cmo3Editor) -> Result<Vec<u8>, Import
     to_cmo3(x)
 }
 
+/// An ID Cubism Editor takes: ASCII letters, digits and `_`, and not
+/// one already used by an object of the same kind. Anything else becomes
+/// `_`; a clash gets `_2`, `_3` and so on.
+fn cubism_id(id: &str, fallback: &str, taken: &mut std::collections::HashSet<String>) -> String {
+    let mut base: String =
+        id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect();
+    if base.trim_matches('_').is_empty() {
+        base = fallback.to_string();
+    }
+    let mut out = base.clone();
+    let mut n = 2;
+    while !taken.insert(out.clone()) {
+        out = format!("{base}_{n}");
+        n += 1;
+    }
+    out
+}
+
+/// Display names for `ids`, with an empty or missing name showing the
+/// old ID, so a renamed ID keeps the text the rigger knew it by.
+fn names_with_ids(names: &[String], ids: impl Iterator<Item = String>) -> Vec<String> {
+    ids.enumerate()
+        .map(|(i, id)| names.get(i).filter(|n| !n.is_empty()).cloned().unwrap_or(id))
+        .collect()
+}
+
+/// IDs as Cubism Editor accepts them. It refuses one with a space, a
+/// symbol or a letter outside ASCII and renames it on load, and two
+/// objects sharing an ID clash; either way keyforms and physics can end up
+/// on the wrong parameter. None when every ID is fine already. Returns the
+/// model with new IDs, the parameter, part, mesh and deformer names, and
+/// the IDs that changed.
+#[allow(clippy::type_complexity)]
+fn cubism_ids(
+    model: &Model,
+    x: &Cmo3Export,
+) -> Option<(Model, [Vec<String>; 4], Vec<(String, String)>)> {
+    use std::collections::{HashMap, HashSet};
+    let mut m = model.clone();
+    let mut changed = Vec::new();
+    let mut fix = |id: &mut String, fallback: String, taken: &mut HashSet<String>| {
+        let new = cubism_id(id, &fallback, taken);
+        if new != *id {
+            changed.push((std::mem::replace(id, new.clone()), new));
+        }
+    };
+    let names = [
+        names_with_ids(x.param_names, model.parameters.iter().map(|p| p.id.clone())),
+        names_with_ids(x.part_names, model.parts.iter().map(|p| p.id.clone())),
+        names_with_ids(x.mesh_names, model.art_meshes.iter().map(|p| p.id.clone())),
+        names_with_ids(x.deformer_names, model.deformers.iter().map(|p| p.id.clone())),
+    ];
+    let mut taken = HashSet::new();
+    let mut params: HashMap<String, String> = HashMap::new();
+    for (i, p) in m.parameters.iter_mut().enumerate() {
+        let old = p.id.clone();
+        fix(&mut p.id, format!("Param{}", i + 1), &mut taken);
+        params.entry(old).or_insert_with(|| p.id.clone());
+    }
+    let mut taken = HashSet::new();
+    for (i, p) in m.parts.iter_mut().enumerate() {
+        fix(&mut p.id, format!("Part{}", i + 1), &mut taken);
+    }
+    let mut taken = HashSet::new();
+    for (i, a) in m.art_meshes.iter_mut().enumerate() {
+        fix(&mut a.id, format!("ArtMesh{}", i + 1), &mut taken);
+    }
+    let mut taken = HashSet::new();
+    for (i, d) in m.deformers.iter_mut().enumerate() {
+        fix(&mut d.id, format!("Deformer{}", i + 1), &mut taken);
+    }
+    if let Some(rig) = &mut m.physics {
+        let mut taken = HashSet::new();
+        for (i, g) in rig.groups.iter_mut().enumerate() {
+            if !g.id.is_empty() {
+                fix(&mut g.id, format!("PhysicsSetting{}", i + 1), &mut taken);
+            }
+            for p in g
+                .inputs
+                .iter_mut()
+                .map(|i| &mut i.param)
+                .chain(g.outputs.iter_mut().map(|o| &mut o.param))
+            {
+                if let Some(new) = params.get(p.as_str()) {
+                    *p = new.clone();
+                }
+            }
+        }
+    }
+    (!changed.is_empty()).then_some((m, names, changed))
+}
+
 pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
     // the project gets the bones baked and the curves as plain keys too
     // (Cubism's own curve setting is not written yet)
     let baked = crate::moc3_export::export_copy(x.model)?;
     let model = baked.as_ref().unwrap_or(x.model);
+    if let Some((m, [pn, an, mn, dn], changed)) = cubism_ids(model, x) {
+        log::warn!(
+            "cmo3: {} ID(s) Cubism Editor would refuse were renamed (names kept): {}",
+            changed.len(),
+            changed.iter().map(|(a, b)| format!("{a} -> {b}")).collect::<Vec<_>>().join(", ")
+        );
+        let y = Cmo3Export {
+            model: &m,
+            param_names: &pn,
+            part_names: &an,
+            mesh_names: &mn,
+            deformer_names: &dn,
+            ..*x
+        };
+        return write_project(&y, &m);
+    }
+    write_project(x, model)
+}
+
+fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> {
     let c = model.canvas;
     let (cw, ch) = (c.width.round() as i64, c.height.round() as i64);
     if !(1..=65536).contains(&cw) || !(1..=65536).contains(&ch) {
@@ -1142,8 +1254,9 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         x.param_groups.iter().map(|_| w.guid("CParameterGroupGuid", NOTE_NONE)).collect();
     let mut folder_of: Vec<Option<usize>> = vec![None; model.parameters.len()];
     for (fi, (_, members)) in x.param_groups.iter().enumerate() {
+        // a parameter sits in one folder: Cubism flags a second entry
         for &m in members {
-            if let Some(slot) = folder_of.get_mut(m as usize) {
+            if let Some(slot @ None) = folder_of.get_mut(m as usize) {
                 *slot = Some(fi);
             }
         }
@@ -2007,7 +2120,11 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
         }
         w.t.set(g, "parentGroupGuid", root_group_guid);
         let kids = w.t.list(g, "carray_list", "_childGuids");
+        let mut listed = std::collections::HashSet::new();
         for &m in members {
+            if folder_of.get(m as usize) != Some(&Some(fi)) || !listed.insert(m) {
+                continue;
+            }
             if let Some(&pg) = param_guids.get(m as usize) {
                 w.t.push(kids, pg);
             }

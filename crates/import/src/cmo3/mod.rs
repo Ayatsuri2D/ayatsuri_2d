@@ -569,6 +569,71 @@ mod tests {
         assert!(old.contains("VERSION_50") && !old.contains("VERSION_53"));
     }
 
+    /// Cubism Editor refuses IDs with spaces, symbols or non-ASCII letters
+    /// and renames them on load, and two of its renames can clash; the
+    /// project gets IDs it takes, unique, with the old ones as names.
+    #[test]
+    fn ids_cubism_refuses_are_renamed_once_and_uniquely() {
+        use ayatsuri_format::model::*;
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        for id in ["R_Eye_60°", "X1 Hair", "X1_Hair", "Glasses_On\\Off"] {
+            model.parameters.push(Parameter {
+                id: id.into(),
+                min: -1.0,
+                max: 1.0,
+                default: 0.0,
+                repeat: false,
+                decimals: 3,
+                blend_shape: false,
+            });
+        }
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "ids",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        let ids: Vec<&str> = xml
+            .split("<CParameterId ")
+            .skip(1)
+            .filter_map(|s| s.split("idstr=\"").nth(1)?.split('"').next())
+            .collect();
+        for want in ["R_Eye_60_", "X1_Hair", "X1_Hair_2", "Glasses_On_Off"] {
+            assert!(ids.contains(&want), "{want} in {ids:?}");
+        }
+        let mut uniq = ids.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), ids.len(), "IDs are unique: {ids:?}");
+        assert!(xml.contains(">X1 Hair<") || xml.contains("\"X1 Hair\""), "the old ID is the name");
+    }
+
     #[test]
     fn bones_go_into_a_project_baked() {
         use ayatsuri_format::model::*;
