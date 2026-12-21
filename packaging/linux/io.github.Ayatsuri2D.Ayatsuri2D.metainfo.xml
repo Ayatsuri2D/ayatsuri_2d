@@ -98,6 +98,18 @@
     <keyword>animation</keyword>
   </keywords>
   <releases>
+    <release version="0.6.6" date="2026-12-21">
+      <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.6</url>
+      <description>
+        <p>New:</p>
+        <ul>
+          <li>New IK, Spine style.</li>
+          <li>Softness, Stretch and Compress</li>
+          <li>Lock joints</li>
+          <li>Tool Details lists picked meshes and bones as a count</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.5" date="2026-12-18">
       <url type="details">https://github.com/Ayatsuri2D/ayatsuri_2d/releases/tag/v0.6.5</url>
       <description>

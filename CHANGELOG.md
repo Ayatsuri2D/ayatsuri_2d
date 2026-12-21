@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.6 (2026-12-21)
 ### Added
 - **New IK, Spine style.** Pick the bones of one chain (any order) and
   Add IK: a target bone is made at the last bone's tip, at the top
@@ -16,6 +16,16 @@
 - **Lock joints** (Tool Details, Bone tool, on by default): the arrow no
   longer slides a bone's joint off its parent bone; dragging the joint
   turns the bone instead. Root bones still move.
+- **Tool Details lists picked meshes and bones as a count** (Bone tool):
+  click it for the full list.
+
+### Fixed
+- **Copy Form and Paste Form shortcuts.** Ctrl+Shift+C and Ctrl+Shift+V
+  (and Ctrl+Alt+C, Copy IDs) did nothing; they work again outside text
+  fields.
+- **Picking a deformer after a mesh.** One click on a deformer row now
+  takes over from a selected art mesh, without a click on empty canvas
+  first.
 
 ## 0.6.5 (2026-12-18)
 ### Added
