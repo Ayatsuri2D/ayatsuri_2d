@@ -1814,6 +1814,8 @@ pub(crate) struct ExportDlg {
     /// moc3: the export warnings for a version, made once per opening
     /// (baking the bones for its report is too slow to redo every frame).
     pub(crate) warnings: Option<(usize, Vec<String>)>,
+    /// cmo3: which Cubism Editor the project is written for.
+    pub(crate) cmo3_editor: ayatsuri_import::Cmo3Editor,
 }
 
 /// The New Model dialog's working copy.

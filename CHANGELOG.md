@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+### Added
+- **cmo3 export for Cubism 5.2.** The cmo3 tab of Export has a For
+  choice: Cubism 5.3 and later (the default), or Cubism 5.2. A model
+  with a 5.3 blend mode targets Cubism 5.3, which 5.2 does not know: it
+  opened such a project as SDK 3.0, dropping inverted masks, colours and
+  blend shapes and scrambling the layers. Written for 5.2, the project
+  keeps the 5.0 target and those meshes take the closest older blend
+  mode, listed in the log.
+
 ### Fixed
 - **Blend shapes in Cubism projects.** Exporting a .cmo3 dropped every
   blend shape, and opening one left them out too. Blend shape parameters,

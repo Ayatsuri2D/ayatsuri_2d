@@ -839,6 +839,61 @@ impl W {
 }
 
 /// The project as archive bytes.
+/// Which Cubism Editor a project is written for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cmo3Editor {
+    /// Cubism 5.3 and later: a model with a 5.3 blend mode targets 5.3.
+    #[default]
+    Latest,
+    /// Cubism 5.2, which knows no 5.3 target and opens one as SDK 3.0
+    /// (no inverted masks, colours or blend shapes): the target stays 5.0
+    /// and the 5.3 blend modes fall back to the closest older one.
+    V52,
+}
+
+/// A 5.3 colour blend's closest mode before 5.3.
+fn blend_before_53(c: ColorBlend) -> ColorBlend {
+    match c {
+        ColorBlend::Add | ColorBlend::AddGlow | ColorBlend::AddCompatible => {
+            ColorBlend::AddCompatible
+        }
+        ColorBlend::Multiply | ColorBlend::MultiplyCompatible => ColorBlend::MultiplyCompatible,
+        _ => ColorBlend::Normal,
+    }
+}
+
+/// The model with every 5.3 blend mode swapped for its pre-5.3 one, and
+/// the meshes that changed; None when nothing needs to.
+fn without_53_blends(model: &Model, names: &[String]) -> Option<(Model, Vec<String>)> {
+    let mut out = model.clone();
+    let mut changed = Vec::new();
+    for (k, m) in out.art_meshes.iter_mut().enumerate() {
+        let b = Blend::of(m.blend, m.flags);
+        if b.color.code() <= ColorBlend::MultiplyCompatible.code() && b.alpha == AlphaBlend::Over {
+            continue;
+        }
+        m.blend = Blend { color: blend_before_53(b.color), alpha: AlphaBlend::Over };
+        changed.push(names.get(k).filter(|n| !n.is_empty()).unwrap_or(&m.id).clone());
+    }
+    (!changed.is_empty()).then_some((out, changed))
+}
+
+/// The project for `editor`; see [`to_cmo3`].
+pub fn to_cmo3_for(x: &Cmo3Export, editor: Cmo3Editor) -> Result<Vec<u8>, ImportError> {
+    if editor == Cmo3Editor::V52
+        && let Some((model, changed)) = without_53_blends(x.model, x.mesh_names)
+    {
+        log::warn!(
+            "cmo3 for Cubism 5.2: {} mesh(es) use a Cubism 5.3 blend mode, written as the \
+             closest older one: {}",
+            changed.len(),
+            changed.join(", ")
+        );
+        return to_cmo3(&Cmo3Export { model: &model, ..*x });
+    }
+    to_cmo3(x)
+}
+
 pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
     // the project gets the bones baked and the curves as plain keys too
     // (Cubism's own curve setting is not written yet)

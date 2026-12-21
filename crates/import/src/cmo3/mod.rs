@@ -13,7 +13,7 @@ mod xml;
 mod xmlw;
 
 pub use build::Cmo3;
-pub use write::{Cmo3Export, to_cmo3};
+pub use write::{Cmo3Editor, Cmo3Export, to_cmo3, to_cmo3_for};
 
 /// A project as a rig-ready model, with its display names and folders.
 pub fn from_cmo3(bytes: &[u8], name: &str) -> Result<Cmo3, crate::ImportError> {
@@ -520,6 +520,53 @@ mod tests {
         let off =
             shape[0].positions.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
         assert!(off < 1e-3, "positions survive, off by {off}");
+    }
+
+    /// A 5.3 blend mode makes the project target 5.3, which Cubism 5.2
+    /// opens as SDK 3.0; written for 5.2 it keeps the 5.0 target instead.
+    #[test]
+    fn a_project_for_cubism_5_2_keeps_the_5_0_target() {
+        use crate::layers::{AlphaBlend, Blend, ColorBlend};
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "glow".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        model.art_meshes[0].blend = Blend { color: ColorBlend::Screen, alpha: AlphaBlend::Over };
+        let export = Cmo3Export {
+            name: "glow",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+        };
+        let xml = |e| {
+            let bytes = to_cmo3_for(&export, e).unwrap();
+            String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+                .into_owned()
+        };
+        assert!(xml(Cmo3Editor::Latest).contains("targetVersionNo\">5030000<"));
+        let old = xml(Cmo3Editor::V52);
+        assert!(old.contains("targetVersionNo\">5000000<"));
+        assert!(old.contains("VERSION_50") && !old.contains("VERSION_53"));
     }
 
     #[test]

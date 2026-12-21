@@ -39,7 +39,27 @@ impl EditorUi {
                             ui.label(crate::i18n::tr("Name"));
                             ui.text_edit_singleline(&mut dlg.name);
                             ui.end_row();
+                            use ayatsuri_import::Cmo3Editor;
+                            let label = |e: Cmo3Editor| match e {
+                                Cmo3Editor::Latest => crate::i18n::tr("Cubism 5.3 and later"),
+                                Cmo3Editor::V52 => crate::i18n::tr("Cubism 5.2"),
+                            };
+                            ui.label(crate::i18n::tr("For"));
+                            egui::ComboBox::from_id_salt("cmo3-editor")
+                                .selected_text(label(dlg.cmo3_editor))
+                                .show_ui(ui, |ui| {
+                                    for e in [Cmo3Editor::Latest, Cmo3Editor::V52] {
+                                        ui.selectable_value(&mut dlg.cmo3_editor, e, label(e));
+                                    }
+                                });
+                            ui.end_row();
                         });
+                        if dlg.cmo3_editor == ayatsuri_import::Cmo3Editor::V52 {
+                            ui.weak(crate::i18n::tr(
+                                "Cubism 5.2 has no 5.3 blend modes: meshes using one are written \
+                                 with the closest older mode, and the log lists them.",
+                            ));
+                        }
                         ui.weak(crate::i18n::tr(
                             "Writes <name>.cmo3, a Cubism Editor project: the art as layers, \
                              the meshes, deformers, parameters in their folders, every keyform, \
@@ -386,16 +406,19 @@ impl EditorUi {
             .map(|g| (g.name.clone(), g.params.iter().map(|&p| p as u32).collect()))
             .collect();
         let started = std::time::Instant::now();
-        let out = ayatsuri_import::to_cmo3(&ayatsuri_import::Cmo3Export {
-            name,
-            model: s.puppet.model(),
-            textures: &s.texture_pngs,
-            param_names: &s.param_names,
-            part_names: &s.part_names,
-            deformer_names: &s.deformer_names,
-            mesh_names: &s.mesh_names,
-            param_groups: &param_groups,
-        });
+        let out = ayatsuri_import::to_cmo3_for(
+            &ayatsuri_import::Cmo3Export {
+                name,
+                model: s.puppet.model(),
+                textures: &s.texture_pngs,
+                param_names: &s.param_names,
+                part_names: &s.part_names,
+                deformer_names: &s.deformer_names,
+                mesh_names: &s.mesh_names,
+                param_groups: &param_groups,
+            },
+            dlg.cmo3_editor,
+        );
         match out.and_then(|bytes| {
             std::fs::write(path, &bytes).map(|()| bytes.len()).map_err(|e| {
                 ayatsuri_import::ImportError::Export(format!("{}: {e}", path.display()))
