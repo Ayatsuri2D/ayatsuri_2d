@@ -1103,6 +1103,9 @@ pub fn add_ik(model: &mut Model, chain: &[usize], target: usize) -> Result<usize
         binding: Binding::default(),
         mix: vec![1.0],
         bend_positive: vec![true],
+        softness: 0.0,
+        stretch: false,
+        compress: false,
     });
     let ci = next.ik.len() - 1;
     if !crate::ik::plans(&next).iter().any(|p| p.constraint == ci) {
@@ -1142,6 +1145,57 @@ pub fn set_ik_bend(model: &mut Model, ik: usize, keyform: usize, positive: bool)
         }
         _ => false,
     }
+}
+
+/// Set an IK constraint's softness (model units, 0 or more).
+pub fn set_ik_softness(model: &mut Model, ik: usize, softness: f32) -> bool {
+    match model.ik.get_mut(ik) {
+        Some(c) if softness.is_finite() && c.softness != softness.max(0.0) => {
+            c.softness = softness.max(0.0);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Turn an IK constraint's stretch and compress on or off.
+pub fn set_ik_stretch(model: &mut Model, ik: usize, stretch: bool, compress: bool) -> bool {
+    match model.ik.get_mut(ik) {
+        Some(c) if (c.stretch, c.compress) != (stretch, compress) => {
+            (c.stretch, c.compress) = (stretch, compress);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether every bone of `picked` lines up into one chain, each the child
+/// of another of them: Add IK then makes the target itself.
+pub fn is_chain(model: &Model, picked: &[usize]) -> bool {
+    !picked.is_empty()
+        && picked.iter().all(|&b| is_bone(model, b))
+        && as_chain(model, picked).is_some()
+}
+
+/// Spine's New IK: `chain` (bones in one chain, any order) gets a new
+/// target bone at the tip of its last bone at rest, at the top level in
+/// that bone's part, and an IK constraint reaching for it, so nothing moves
+/// until the target does. Returns the constraint and the target bone.
+pub fn add_ik_with_target(model: &mut Model, chain: &[usize]) -> Result<(usize, usize), IkError> {
+    let ordered = as_chain(model, chain).ok_or(IkError::NotChain)?;
+    let last = *ordered.last().ok_or(IkError::ChainLength)?;
+    let (joint, tip) = bone_ends(&edit::rest_puppet(model), last).ok_or(IkError::NotBone)?;
+    // a short bone along the last one, so the target reads as its hand
+    let end = (tip.0 + (tip.0 - joint.0) * 0.25, tip.1 + (tip.1 - joint.1) * 0.25);
+    let part = model.deformers.get(last).and_then(|d| d.parent_part);
+    let mut next = model.clone();
+    let id = free_bone_id(&next);
+    let target = create_bone(&mut next, None, part, tip, end, id).ok_or(IkError::NotBone)?;
+    let ci = add_ik(&mut next, &ordered, target)?;
+    // add_ik may have moved the target ahead of the chain
+    let target = next.ik.get(ci).map(|c| c.target as usize).ok_or(IkError::Order)?;
+    *model = next;
+    Ok((ci, target))
 }
 
 fn is_blend_shape(model: &Model, param: usize) -> bool {
@@ -1278,6 +1332,9 @@ pub fn set_ik_target(
         c.binding = old.binding;
         c.mix = old.mix;
         c.bend_positive = old.bend_positive;
+        c.softness = old.softness;
+        c.stretch = old.stretch;
+        c.compress = old.compress;
     }
     *model = next;
     Ok(Some(ci))
@@ -1501,6 +1558,31 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn add_ik_on_a_chain_makes_its_own_target() {
+        let mut m = model(
+            vec![bone("A", None, (0.0, 0.0), 1.5), bone("B", Some(0), (0.0, 1.5), 1.5)],
+            vec![mesh(None, QUAD.to_vec())],
+        );
+        let (a, b) = (0, 1);
+        // any order: the chain lines up by parent
+        let (ci, target) = add_ik_with_target(&mut m, &[b, a]).unwrap();
+        let c = &m.ik[ci];
+        assert_eq!(c.target as usize, target);
+        assert!(m.deformers[target].kind.is_bone());
+        assert!(m.deformers[target].parent_deformer.is_none());
+        assert!(crate::ik::plans(&m).iter().any(|p| p.constraint == ci));
+        // at rest the chain already reaches it: nothing moves
+        let rest = edit::rest_puppet(&m);
+        let last = *c.bones.last().unwrap() as usize;
+        let (_, tip) = bone_ends(&rest, last).unwrap();
+        let (joint, _) = bone_ends(&rest, target).unwrap();
+        assert!(dist(tip, joint) < 1e-3, "{tip:?} {joint:?}");
+        // the target went ahead of the chain, so read the chain back
+        let (ra, rb) = (c.bones[0] as usize, c.bones[1] as usize);
+        assert!(is_chain(&m, &[rb, ra]) && !is_chain(&m, &[ra, target]));
+    }
+
     fn two_bone_rig() -> Model {
         // a warp first, so indices shift when it goes; two root bones
         let mut m = model(
@@ -1520,6 +1602,9 @@ mod tests {
             binding: Binding::default(),
             mix: vec![1.0],
             bend_positive: vec![true],
+            softness: 0.0,
+            stretch: false,
+            compress: false,
         });
         m
     }

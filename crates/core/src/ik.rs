@@ -123,6 +123,43 @@ pub(crate) fn two_bone(
     Some((root, child))
 }
 
+/// Spine's softness: `target` pulled toward `joint` so a chain of `reach`
+/// eases into full reach instead of snapping straight, starting `softness`
+/// short of it. Unchanged when softness is 0 or the target is near.
+pub(crate) fn soften(joint: Vec2, target: Vec2, reach: f32, softness: f32) -> Vec2 {
+    if softness <= 0.0 || !softness.is_finite() {
+        return target;
+    }
+    let to = sub(target, joint);
+    let d = len(to);
+    let over = d - reach + softness;
+    if over <= 0.0 || d < 1e-9 {
+        return target;
+    }
+    let p = (over / (softness * 2.0)).min(1.0) - 1.0;
+    let back = (over - softness * (1.0 - p * p)) / d;
+    Vec2 { x: target.x - back * to.x, y: target.y - back * to.y }
+}
+
+/// The scale a chain's root takes along its length so a chain of `reach`
+/// from `joint` lands on `target`: above 1 past full reach with `stretch`,
+/// below 1 short of it with `compress`, eased in by `mix`; else 1.
+pub(crate) fn stretch_factor(
+    joint: Vec2,
+    target: Vec2,
+    reach: f32,
+    stretch: bool,
+    compress: bool,
+    mix: f32,
+) -> f32 {
+    if reach < 1e-9 || !reach.is_finite() {
+        return 1.0;
+    }
+    let d = len(sub(target, joint));
+    let want = if (stretch && d > reach) || (compress && d < reach) { d / reach } else { 1.0 };
+    1.0 + (want - 1.0) * mix
+}
+
 /// Cyclic coordinate descent over a chain of any length. `pose` places the
 /// chain with each bone turned `turns[i]` degrees (in its own parent's
 /// frame) past its keyed state: it fills each bone's joint on the canvas
@@ -180,6 +217,25 @@ mod tests {
             at = v2(at.x - l * a.sin(), at.y + l * a.cos());
         }
         Some(at)
+    }
+
+    #[test]
+    fn softness_eases_into_reach_and_stretch_scales_past_it() {
+        let o = v2(0.0, 0.0);
+        // far inside reach: untouched
+        assert_eq!(soften(o, v2(0.0, 1.0), 2.0, 0.5).y, 1.0);
+        // past reach: never pulled beyond it
+        let t = soften(o, v2(0.0, 5.0), 2.0, 0.5);
+        assert!((t.y - 2.0).abs() < 1e-5, "{t:?}");
+        // in the soft band: short of the target, short of full reach
+        let t = soften(o, v2(0.0, 1.9), 2.0, 0.5);
+        assert!(t.y < 1.9 && t.y > 1.5, "{t:?}");
+        assert_eq!(soften(o, v2(0.0, 5.0), 2.0, 0.0).y, 5.0);
+        assert!((stretch_factor(o, v2(0.0, 3.0), 2.0, true, false, 1.0) - 1.5).abs() < 1e-6);
+        assert!((stretch_factor(o, v2(0.0, 3.0), 2.0, true, false, 0.5) - 1.25).abs() < 1e-6);
+        assert_eq!(stretch_factor(o, v2(0.0, 1.0), 2.0, true, false, 1.0), 1.0);
+        assert!((stretch_factor(o, v2(0.0, 1.0), 2.0, false, true, 1.0) - 0.5).abs() < 1e-6);
+        assert_eq!(stretch_factor(o, v2(0.0, 3.0), 2.0, false, true, 1.0), 1.0);
     }
 
     #[test]

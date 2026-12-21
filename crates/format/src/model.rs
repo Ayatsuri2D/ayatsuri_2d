@@ -879,6 +879,15 @@ pub struct IkConstraint {
     pub mix: Vec<f32>,
     /// Per keyform: the elbow of a two-bone chain bends counterclockwise.
     pub bend_positive: Vec<bool>,
+    /// How far short of full reach (model units) a chain of two bones or
+    /// more starts easing in, so the elbow does not snap straight. 0: none.
+    pub softness: f32,
+    /// Past full reach the chain's root bone stretches along its length so
+    /// the tip still lands on the target (a straight chain stretches as one).
+    pub stretch: bool,
+    /// A single bone shrinks along its length when the target is nearer
+    /// than its tip.
+    pub compress: bool,
 }
 
 /// How an original shape was taken.

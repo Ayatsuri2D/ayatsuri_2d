@@ -49,6 +49,9 @@ pub(super) struct BoneOpts {
     /// The Bone and Weight Paint tools show every bone, not only those of
     /// the selected mesh.
     pub(super) show_all: bool,
+    /// A bone hanging from another bone keeps its joint on its parent: the
+    /// arrow turns and scales it but does not slide its joint away.
+    pub(super) lock_joints: bool,
 }
 
 impl Default for BoneOpts {
@@ -62,8 +65,15 @@ impl Default for BoneOpts {
             auto_ik: false,
             ik_chain: 0,
             show_all: false,
+            lock_joints: true,
         }
     }
+}
+
+/// Whether Lock joints holds `bone`'s joint: its parent is a bone too.
+pub(super) fn joint_held(model: &Model, bone: usize) -> bool {
+    let parent = model.deformers.get(bone).and_then(|d| d.parent_deformer);
+    parent.and_then(|p| model.deformers.get(p as usize)).is_some_and(|p| p.kind.is_bone())
 }
 
 /// What the bone tools work on between frames.
@@ -591,7 +601,19 @@ pub(super) fn multi_drag(
     picked: &[usize],
     ring: f32,
     line: Color32,
+    lock_joints: bool,
 ) {
+    // Lock joints: no joint slide when one would pull a bone off its parent
+    // bone (Ctrl moves every picked bone alone, else only the top ones move)
+    let joints_free = !lock_joints || {
+        let model = s.puppet.model();
+        let moving = if ui.input(|i| i.modifiers.command) {
+            picked.to_vec()
+        } else {
+            bone_edit::top_bones(model, picked)
+        };
+        !moving.iter().any(|&b| joint_held(model, b))
+    };
     let ends: Vec<(usize, Pos2, Pos2)> = picked
         .iter()
         .filter_map(|&b| {
@@ -603,7 +625,9 @@ pub(super) fn multi_drag(
     let press = ui.ctx().input(|i| i.pointer.press_origin());
     let at = if resp.drag_started() { press.or(ptr) } else { ptr };
     let idle = st.multi.is_none() && st.marquee.is_none();
-    let on_joint = at.filter(|_| idle).and_then(|p| ends.iter().find(|g| g.1.distance(p) < 9.0));
+    let on_joint = at
+        .filter(|_| idle && joints_free)
+        .and_then(|p| ends.iter().find(|g| g.1.distance(p) < 9.0));
     let on_body = at
         .filter(|_| idle && on_joint.is_none())
         .and_then(|p| ends.iter().find(|g| g.2.distance(p) < 9.0 || near_segment(p, g.1, g.2)));
@@ -1278,6 +1302,44 @@ pub(super) fn ik_rows(ui: &mut Ui, s: &mut Session, bone: usize, param: Option<u
                 }
             });
         }
+        if c.bones.len() >= 2 {
+            ui.horizontal(|ui| {
+                label(ui, tr("Softness"));
+                // in canvas pixels, kept in model units
+                let ppu = s.puppet.model().canvas.pixels_per_unit.max(1e-3);
+                let mut px = c.softness * ppu;
+                edit_value(ui, s, &mut px, 1.0, " px", |m, v| {
+                    bone_edit::set_ik_softness(m, ci, (v / ppu).max(0.0))
+                });
+            })
+            .response
+            .on_hover_text(tr(
+                "How far short of full reach the elbow starts easing straight, so it does not snap",
+            ));
+        }
+        ui.horizontal(|ui| {
+            label(ui, tr("Stretch"));
+            let mut stretch = c.stretch;
+            if ui
+                .checkbox(&mut stretch, "")
+                .on_hover_text(tr(
+                    "Past full reach the chain stretches so its tip stays on the target",
+                ))
+                .changed()
+            {
+                s.edit(|m| bone_edit::set_ik_stretch(m, ci, stretch, c.compress));
+            }
+            if c.bones.len() == 1 {
+                let mut compress = c.compress;
+                if ui
+                    .checkbox(&mut compress, tr("Compress"))
+                    .on_hover_text(tr("The bone shrinks when the target is nearer than its tip"))
+                    .changed()
+                {
+                    s.edit(|m| bone_edit::set_ik_stretch(m, ci, c.stretch, compress));
+                }
+            }
+        });
         ui.horizontal(|ui| {
             label(ui, "");
             let pname = param.and_then(|p| s.param_names.get(p).cloned());
