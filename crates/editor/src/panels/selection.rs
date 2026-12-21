@@ -143,10 +143,12 @@ impl EditorUi {
         } else {
             self.def_pick.last().copied().map(Sel::Deformer)
         };
-        if self.def_pick.len() > 1 {
-            self.multi_sel.clear();
-            self.part_pick.clear();
-        }
+        // the meshes or parts picked before go, even for one deformer: a
+        // mesh left in the pick kept its handles on the canvas and took
+        // the drags, so the deformer seemed not picked until a click on
+        // empty canvas cleared it
+        self.multi_sel.clear();
+        self.part_pick.clear();
     }
 
     /// Run what was picked on the canvas menu.
