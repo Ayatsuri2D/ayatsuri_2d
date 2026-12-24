@@ -21,6 +21,11 @@
   mode, listed in the log.
 
 ### Fixed
+- **Several bones picked from the palette.** Ctrl+click and Shift+click
+  on bone rows in the Deformer and Bones palettes left out every bone
+  inside another picked bone, so a bone and its child, or the bones of a
+  hand, could only be picked together on the canvas. Bone rows now pick
+  down a chain the way the canvas does.
 - **Extended interpolation to and from Cubism projects.** A parameter set
   to Ellipse or SNS interpolation in Cubism Editor came into Ayatsuri as
   plain straight-line keys, and one set in Ayatsuri went out to a .cmo3 as

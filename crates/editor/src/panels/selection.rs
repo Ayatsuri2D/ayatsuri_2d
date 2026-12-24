@@ -136,7 +136,15 @@ impl EditorUi {
         }
         pick_in(&mut self.def_pick, &mut self.def_anchor, row, shift, ctrl, order);
         if let Some(s) = &self.session {
-            self.def_pick = top_level_pick(s.puppet.model(), &self.def_pick);
+            let model = s.puppet.model();
+            let bone = |&d: &usize| model.deformers.get(d).is_some_and(|x| x.kind.is_bone());
+            if self.def_pick.iter().all(bone) {
+                // bones are picked down a chain, as the canvas picks them:
+                // the top-level rule would leave every child bone out
+                self.bones.pick = self.def_pick.clone();
+            } else {
+                self.def_pick = top_level_pick(model, &self.def_pick);
+            }
         }
         self.selected = if self.def_pick.contains(&row) {
             Some(Sel::Deformer(row))
