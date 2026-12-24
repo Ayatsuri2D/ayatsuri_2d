@@ -8,12 +8,14 @@ mod caff;
 mod caffw;
 mod check;
 mod extract;
+mod patch;
 mod write;
 mod xml;
 mod xmlw;
 
 pub use build::Cmo3;
-pub use write::{Cmo3Export, to_cmo3};
+pub use patch::{Patched, cmo3_hash, to_cmo3_onto};
+pub use write::{Cmo3Editing, Cmo3Editor, Cmo3Export, to_cmo3, to_cmo3_for};
 
 /// A project as a rig-ready model, with its display names and folders.
 pub fn from_cmo3(bytes: &[u8], name: &str) -> Result<Cmo3, crate::ImportError> {
@@ -221,6 +223,7 @@ mod tests {
                 .map(|d| if d.id == "Warp" { "Hair sway".to_string() } else { String::new() })
                 .collect::<Vec<_>>(),
             param_groups: &[("Motion".to_string(), vec![0])],
+            editing: Default::default(),
         })
         .unwrap();
         let back = from_cmo3(&bytes, "roundtrip").unwrap();
@@ -338,6 +341,7 @@ mod tests {
             mesh_names: &imported.mesh_names,
             deformer_names: &[],
             param_groups: &[],
+            editing: Default::default(),
         })
         .expect("edge layers export");
         let back = from_cmo3(&bytes, "edges").unwrap();
@@ -410,6 +414,7 @@ mod tests {
             mesh_names: &imported.mesh_names,
             deformer_names: &[],
             param_groups: &[],
+            editing: Default::default(),
         })
         .unwrap();
         let back = from_cmo3(&bytes, "modes").unwrap();
@@ -436,12 +441,503 @@ mod tests {
             mesh_names: &imported.mesh_names,
             deformer_names: &[],
             param_groups: &[],
+            editing: Default::default(),
         })
         .unwrap();
         let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
             .into_owned();
         assert!(xml.contains("targetVersionNo\">5030000<"), "5.3 blend needs the 5.3 target");
         assert!(xml.contains("v=\"VERSION_53\""));
+    }
+
+    #[test]
+    fn blend_shapes_go_into_a_project() {
+        use ayatsuri_format::model::*;
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        model.parameters.push(Parameter {
+            id: "ParamSmile".into(),
+            min: -1.0,
+            max: 1.0,
+            default: 0.0,
+            repeat: false,
+            decimals: 3,
+            blend_shape: true,
+        });
+        let p = (model.parameters.len() - 1) as u32;
+        // the mesh is shaped at both ends, its positions only
+        let mesh = &mut model.art_meshes[0];
+        let moved: Vec<f32> = mesh.positions.iter().map(|v| v + 0.01).collect();
+        mesh.blend_shapes.push(BlendShape {
+            parameter: p,
+            keys: vec![-1.0, 1.0],
+            positions: [moved.clone(), moved].concat(),
+            ..Default::default()
+        });
+        let normal = mesh.positions.len() / (mesh.vertex_count as usize * 2);
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "shapes",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        assert!(xml.contains("v=\"MORPH_TARGET\""), "the parameter is a blend shape one");
+        assert_eq!(xml.matches("<KeyFormMorphTarget>").count(), 2, "one per key");
+        assert!(xml.contains("keyValue\">-1.0<") && xml.contains("keyValue\">1.0<"));
+        // the shape's forms follow the grid's in the mesh's keyforms
+        let forms = xml.matches("<CArtMeshForm>").count();
+        assert_eq!(forms, normal + 2);
+        assert!(xml.contains("targetVersionNo\">5000000<"), "blend shapes need no 5.3 target");
+        // and they come back in
+        let back = from_cmo3(&bytes, "shapes").unwrap();
+        let m = &back.imported.model;
+        let p = m.parameters.iter().position(|x| x.id == "ParamSmile").expect("the parameter");
+        assert!(m.parameters[p].blend_shape);
+        let shape = &m.art_meshes[0].blend_shapes;
+        assert_eq!(shape.len(), 1);
+        assert_eq!((shape[0].parameter, shape[0].keys.clone()), (p as u32, vec![-1.0, 1.0]));
+        let want = &model.art_meshes[0].blend_shapes[0].positions;
+        assert_eq!(shape[0].positions.len(), want.len());
+        let off =
+            shape[0].positions.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(off < 1e-3, "positions survive, off by {off}");
+    }
+
+    /// A 5.3 blend mode makes the project target 5.3, which Cubism 5.2
+    /// opens as SDK 3.0; written for 5.2 it keeps the 5.0 target instead.
+    /// One layer with its place in the art written into its colour (red
+    /// across, green down), as an imported model.
+    fn gradient_model() -> crate::layers::Imported {
+        let (w, h) = (32u32, 24u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend([(x * 8) as u8, (y * 10) as u8, 0, 255]);
+            }
+        }
+        let doc = crate::layers::Document {
+            width: 96,
+            height: 64,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                groups: Vec::new(),
+                x: 16,
+                y: 16,
+                width: w,
+                height: h,
+                rgba,
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        crate::layers::build_atlas(&doc).unwrap()
+    }
+
+    /// Cubism reads a mesh's art through its base points. With a default
+    /// pose that bends the mesh, points taken from that pose read the
+    /// wrong pixels and the art slides inside the mesh; every corner has
+    /// to keep the pixel it had.
+    #[test]
+    fn a_bent_default_pose_keeps_the_art_under_its_points() {
+        let imported = gradient_model();
+        let mut model = imported.model;
+        // one point pulled far out: no affine of the art gives this shape
+        let (lo, hi) = model.art_meshes[0]
+            .positions
+            .iter()
+            .step_by(2)
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+        model.art_meshes[0].positions[0] += hi - lo;
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "bent",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        })
+        .unwrap();
+        let back = from_cmo3(&bytes, "bent").unwrap();
+        let page = |textures: &[Vec<u8>], at: u32| {
+            image::load_from_memory(&textures[at as usize]).unwrap().to_rgba8()
+        };
+        let (old, new) = (&model.art_meshes[0], &back.imported.model.art_meshes[0]);
+        assert_eq!((old.vertex_count, &old.indices), (new.vertex_count, &new.indices));
+        let (old_tex, new_tex) =
+            (page(&imported.textures, old.texture), page(&back.imported.textures, new.texture));
+        let texel = |tex: &image::RgbaImage, uvs: &[f32], tri: &[u16; 3], corner: usize| {
+            // a little inside the triangle from one corner
+            let (mut u, mut v) = (0.0, 0.0);
+            for (k, &i) in tri.iter().enumerate() {
+                let wgt = if k == corner { 0.8 } else { 0.1 };
+                u += uvs[i as usize * 2] * wgt;
+                v += uvs[i as usize * 2 + 1] * wgt;
+            }
+            let x = ((u * tex.width() as f32) as u32).min(tex.width() - 1);
+            let y = ((v * tex.height() as f32) as u32).min(tex.height() - 1);
+            tex.get_pixel(x, y).0
+        };
+        let mut seen = 0;
+        for tri in old.indices.as_chunks::<3>().0 {
+            for corner in 0..3 {
+                let (a, b) = (
+                    texel(&old_tex, &old.uvs, tri, corner),
+                    texel(&new_tex, &new.uvs, tri, corner),
+                );
+                if a[3] < 255 {
+                    continue;
+                }
+                seen += 1;
+                let off = (0..2).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+                assert!(off <= 16 && b[3] > 200, "art slid under a point: {a:?} became {b:?}");
+            }
+        }
+        assert!(seen > 0, "some of the mesh is on its art");
+    }
+
+    /// A blend shape's weight limits are Cubism's blend weight
+    /// constraints: one record per graph point, out and back in.
+    #[test]
+    fn blend_shape_weight_limits_go_into_a_project() {
+        use ayatsuri_format::model::*;
+        let imported = gradient_model();
+        let mut model = imported.model;
+        for (id, blend_shape) in [("ParamSmile", true), ("ParamTired", false)] {
+            model.parameters.push(Parameter {
+                id: id.into(),
+                min: -1.0,
+                max: 1.0,
+                default: 0.0,
+                repeat: false,
+                decimals: 3,
+                blend_shape,
+            });
+        }
+        let p = (model.parameters.len() - 2) as u32;
+        let mesh = &mut model.art_meshes[0];
+        let per = mesh.vertex_count as usize * 2;
+        let moved: Vec<f32> = mesh.positions[..per].iter().map(|v| v + 0.01).collect();
+        mesh.blend_shapes.push(BlendShape {
+            parameter: p,
+            keys: vec![1.0],
+            positions: moved,
+            limits: vec![WeightLimit {
+                parameter: p + 1,
+                keys: vec![-1.0, 0.0, 1.0],
+                weights: vec![0.0, 1.0, 0.25],
+            }],
+            ..Default::default()
+        });
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "limits",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        assert_eq!(xml.matches("<MorphTargetBlendWeightConstraint>").count(), 3);
+        // Cubism Editor resolves a tag by its import line: a class written
+        // without one is not loaded (the limits came in empty)
+        let mut tags: Vec<&str> = xml
+            .split('<')
+            .filter_map(|t| t.split([' ', '>', '/']).next())
+            .filter(|t| t.starts_with(|c: char| c.is_ascii_uppercase()))
+            .collect();
+        tags.sort_unstable();
+        tags.dedup();
+        for tag in tags {
+            if let Some(class) = ::cmo3::pi_tables::fqcn_for_tag(tag) {
+                assert!(xml.contains(&format!("<?import {class}?>")), "{tag} has an import line");
+            }
+        }
+        let back = from_cmo3(&bytes, "limits").unwrap();
+        let m = &back.imported.model;
+        let by = m.parameters.iter().position(|x| x.id == "ParamTired").expect("the parameter");
+        let limits = &m.art_meshes[0].blend_shapes[0].limits;
+        assert_eq!(limits.len(), 1);
+        assert_eq!(limits[0].parameter as usize, by);
+        assert_eq!(limits[0].keys, vec![-1.0, 0.0, 1.0]);
+        assert_eq!(limits[0].weights, vec![0.0, 1.0, 0.25]);
+    }
+
+    /// The gradient mesh keyed at -30, 0 and 30 on a parameter (sliding
+    /// sideways, lifted at the ends), with an ellipse curve through them.
+    fn curved_model() -> crate::layers::Imported {
+        use ayatsuri_format::model::*;
+        let mut imported = gradient_model();
+        let model = &mut imported.model;
+        model.parameters.push(Parameter {
+            id: "ParamSway".into(),
+            min: -30.0,
+            max: 30.0,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+        let p = (model.parameters.len() - 1) as u32;
+        let mesh = &mut model.art_meshes[0];
+        let per = mesh.vertex_count as usize * 2;
+        let rest = mesh.positions[..per].to_vec();
+        let moved = |dx: f32| -> Vec<f32> {
+            rest.chunks(2).flat_map(|q| [q[0] + dx, q[1] + 0.02]).collect()
+        };
+        mesh.positions = [moved(-0.05), rest.clone(), moved(0.05)].concat();
+        mesh.opacities = vec![1.0; 3];
+        mesh.draw_orders = vec![500.0; 3];
+        mesh.binding = Binding {
+            axes: vec![BindingAxis { parameter: p, keys: vec![-30.0, 0.0, 30.0] }],
+            curves: vec![AxisCurve {
+                parameter: p,
+                kind: CurveKind::Ellipse { points: 5, scale: 1.0 },
+            }],
+        };
+        imported
+    }
+
+    fn written(imported: &crate::layers::Imported) -> (Vec<u8>, String) {
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "curve",
+            model: &imported.model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        (bytes, xml)
+    }
+
+    #[test]
+    fn extended_interpolation_goes_into_a_project_as_cubism_stores_it() {
+        use ayatsuri_format::model::*;
+        let imported = curved_model();
+        let (bytes, xml) = written(&imported);
+        // the mesh keeps its three keys; the ten along the curve sit in the
+        // extension, on a grid of thirteen
+        assert_eq!(xml.matches("<CExtendedInterpolationExtension>").count(), 1);
+        assert_eq!(xml.matches(r#"v="ELLIPSE""#).count(), 2);
+        assert_eq!(xml.matches(r#"<i xs.n="insertPointCount">5</i>"#).count(), 2);
+        assert!(xml.contains(r#"<carray_list xs.n="normalExtendedKeyforms" count="10">"#));
+        assert_eq!(xml.matches("<CArtMeshForm>").count(), 13);
+        for class in [
+            "interpolator.extendedInterpolation.CExtendedInterpolationExtension",
+            "morphTarget.extendedInterpolation.ExtendedKeyFormMorphTargetSet",
+        ] {
+            assert!(xml.contains(&format!("<?import com.live2d.cubism.doc.model.{class}?>")));
+        }
+        // and it comes back as the curve, not as thirteen keys
+        let back = from_cmo3(&bytes, "curve").unwrap();
+        let m = &back.imported.model.art_meshes[0];
+        assert_eq!(m.binding.axes[0].keys, vec![-30.0, 0.0, 30.0]);
+        assert_eq!(m.binding.curves.len(), 1);
+        assert_eq!(m.binding.curves[0].kind, CurveKind::Ellipse { points: 5, scale: 1.0 });
+        // drawn the same between the keys
+        let (mut a, mut b) = (
+            ayatsuri_core::Puppet::new(imported.model.clone()),
+            ayatsuri_core::Puppet::new(back.imported.model.clone()),
+        );
+        let p = imported.model.parameters.len() - 1;
+        let q = back.imported.model.parameters.iter().position(|x| x.id == "ParamSway").unwrap();
+        for v in [-22.0, -7.5, 11.0, 29.0] {
+            a.set_value(p, v);
+            b.set_value(q, v);
+            a.update();
+            b.update();
+            let (x, y) = (a.mesh_drawn_positions(0).unwrap(), b.mesh_drawn_positions(0).unwrap());
+            for (u, w) in x.iter().zip(y) {
+                assert!((u - w).abs() < 1e-4, "at {v}: {u} vs {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_cubism_has_no_known_layout_for_goes_out_as_plain_keys() {
+        use ayatsuri_format::model::*;
+        let mut imported = curved_model();
+        let model = &mut imported.model;
+        model.parameters.push(Parameter {
+            id: "ParamOther".into(),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            repeat: false,
+            decimals: 3,
+            blend_shape: false,
+        });
+        // a second parameter on the mesh: the keyforms tile along it
+        let p = (model.parameters.len() - 1) as u32;
+        let mesh = &mut model.art_meshes[0];
+        mesh.binding.axes.push(BindingAxis { parameter: p, keys: vec![0.0, 1.0] });
+        mesh.positions = [mesh.positions.clone(), mesh.positions.clone()].concat();
+        mesh.opacities = vec![1.0; 6];
+        mesh.draw_orders = vec![500.0; 6];
+        let (bytes, xml) = written(&imported);
+        assert!(!xml.contains("<CExtendedInterpolationExtension>"));
+        assert!(!xml.contains(r#"v="ELLIPSE""#));
+        let back = from_cmo3(&bytes, "curve").unwrap();
+        let m = &back.imported.model.art_meshes[0];
+        assert!(m.binding.curves.is_empty());
+        assert_eq!(m.binding.axes[0].keys.len(), 13);
+    }
+
+    #[test]
+    fn a_project_for_cubism_5_2_keeps_the_5_0_target() {
+        use crate::layers::{AlphaBlend, Blend, ColorBlend};
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "glow".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        model.art_meshes[0].blend = Blend { color: ColorBlend::Screen, alpha: AlphaBlend::Over };
+        let export = Cmo3Export {
+            name: "glow",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        };
+        let xml = |e| {
+            let bytes = to_cmo3_for(&export, e).unwrap();
+            String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+                .into_owned()
+        };
+        assert!(xml(Cmo3Editor::Latest).contains("targetVersionNo\">5030000<"));
+        let old = xml(Cmo3Editor::V52);
+        assert!(old.contains("targetVersionNo\">5000000<"));
+        assert!(old.contains("VERSION_50") && !old.contains("VERSION_53"));
+        // and 5.2.0's file version, so an early 5.2 does not warn of a newer file
+        assert!(old.contains("fileFormatVersion=\"502000003\""));
+        assert!(xml(Cmo3Editor::Latest).contains("fileFormatVersion=\"502030002\""));
+    }
+
+    /// Cubism Editor refuses IDs with spaces, symbols or non-ASCII letters
+    /// and renames them on load, and two of its renames can clash; the
+    /// project gets IDs it takes, unique, with the old ones as names.
+    #[test]
+    fn ids_cubism_refuses_are_renamed_once_and_uniquely() {
+        use ayatsuri_format::model::*;
+        let doc = crate::layers::Document {
+            width: 64,
+            height: 48,
+            layers: vec![crate::layers::Layer {
+                name: "skin".into(),
+                groups: Vec::new(),
+                x: 8,
+                y: 8,
+                width: 32,
+                height: 24,
+                rgba: vec![200u8; 32 * 24 * 4],
+                visible: true,
+                opacity: 1.0,
+                clip_to_below: false,
+                blend: crate::layers::Blend::NORMAL,
+            }],
+            folders: Vec::new(),
+        };
+        let imported = crate::layers::build_atlas(&doc).unwrap();
+        let mut model = imported.model;
+        for id in ["R_Eye_60°", "X1 Hair", "X1_Hair", "Glasses_On\\Off"] {
+            model.parameters.push(Parameter {
+                id: id.into(),
+                min: -1.0,
+                max: 1.0,
+                default: 0.0,
+                repeat: false,
+                decimals: 3,
+                blend_shape: false,
+            });
+        }
+        let bytes = to_cmo3(&Cmo3Export {
+            name: "ids",
+            model: &model,
+            textures: &imported.textures,
+            param_names: &[],
+            part_names: &imported.part_names,
+            mesh_names: &imported.mesh_names,
+            deformer_names: &[],
+            param_groups: &[],
+            editing: Default::default(),
+        })
+        .unwrap();
+        let xml = String::from_utf8_lossy(&caff::Caff::open(&bytes).unwrap().main_xml().unwrap())
+            .into_owned();
+        let ids: Vec<&str> = xml
+            .split("<CParameterId ")
+            .skip(1)
+            .filter_map(|s| s.split("idstr=\"").nth(1)?.split('"').next())
+            .collect();
+        for want in ["R_Eye_60_", "X1_Hair", "X1_Hair_2", "Glasses_On_Off"] {
+            assert!(ids.contains(&want), "{want} in {ids:?}");
+        }
+        let mut uniq = ids.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), ids.len(), "IDs are unique: {ids:?}");
+        assert!(xml.contains(">X1 Hair<") || xml.contains("\"X1 Hair\""), "the old ID is the name");
     }
 
     #[test]
@@ -538,6 +1034,7 @@ mod tests {
             mesh_names: &imported.mesh_names,
             deformer_names: &[],
             param_groups: &[],
+            editing: Default::default(),
         })
         .unwrap();
         let back = from_cmo3(&bytes, "bones").unwrap().imported.model;
@@ -596,6 +1093,7 @@ mod tests {
             mesh_names: &first.imported.mesh_names,
             deformer_names: &[],
             param_groups: &first.param_groups,
+            editing: Default::default(),
         })
         .unwrap();
         std::fs::write(out, written).unwrap();
@@ -651,6 +1149,123 @@ mod tests {
         assert!(problems.contains("items and holds"), "{problems}");
     }
 
+    /// The Parts palette comes back as the project had it: folders of one
+    /// name stay apart, empty folders stay, and locks, eyes, parameter
+    /// descriptions, 2D pads and each glue's folder go out again.
+    #[test]
+    fn the_palette_and_its_flags_survive_a_rewrite() {
+        let Some(bytes) = corpus("Raiuji Vtuber model2.cmo3") else { return };
+        let a = from_cmo3(&bytes, "raiju").unwrap();
+        let written = to_cmo3(&Cmo3Export {
+            name: "raiju",
+            model: &a.imported.model,
+            textures: &a.imported.textures,
+            param_names: &a.param_names,
+            part_names: &a.imported.part_names,
+            mesh_names: &a.imported.mesh_names,
+            deformer_names: &a.deformer_names,
+            param_groups: &a.param_groups,
+            editing: Cmo3Editing {
+                keep: Some(&a.keep),
+                hidden_meshes: &a.hidden[0],
+                hidden_parts: &a.hidden[1],
+                hidden_deformers: &a.hidden[2],
+                combined: &a.combined,
+            },
+        })
+        .unwrap();
+        let b = from_cmo3(&written, "raiju").unwrap();
+        let (m, n) = (&a.imported.model, &b.imported.model);
+        // every folder of the project but its root
+        let caff = caff::Caff::open(&bytes).unwrap();
+        let doc = xml::Doc::parse(&caff.main_xml().unwrap()).unwrap();
+        let folders =
+            doc.all("CPartSource").iter().filter(|&&e| doc.attr(e, "xs.id").is_some()).count();
+        assert_eq!(m.parts.len() + 1, folders, "one part per folder");
+        let ids: std::collections::HashSet<&str> = m.parts.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids.len(), m.parts.len(), "part IDs are unique");
+        assert_eq!(a.imported.part_names, b.imported.part_names);
+        assert!(
+            m.parts
+                .iter()
+                .map(|p| (&p.id, p.parent_part))
+                .eq(n.parts.iter().map(|p| (&p.id, p.parent_part)))
+        );
+        assert!(
+            m.art_meshes
+                .iter()
+                .map(|x| x.parent_part)
+                .eq(n.art_meshes.iter().map(|x| x.parent_part))
+        );
+        assert_eq!(a.keep, b.keep);
+        assert_eq!(a.hidden, b.hidden);
+        assert_eq!(a.combined, b.combined);
+        assert_eq!(m.glues.len(), n.glues.len());
+    }
+
+    #[test]
+    fn an_export_onto_its_source_changes_only_what_changed() {
+        let Some(bytes) = corpus("Raiuji Vtuber model2.cmo3") else { return };
+        let first = from_cmo3(&bytes, "raiju").unwrap();
+        let mut model = first.imported.model.clone();
+        let onto = |model: &ayatsuri_format::model::Model| {
+            to_cmo3_onto(
+                &Cmo3Export {
+                    name: "raiju",
+                    model,
+                    textures: &first.imported.textures,
+                    param_names: &first.param_names,
+                    part_names: &first.imported.part_names,
+                    mesh_names: &first.imported.mesh_names,
+                    deformer_names: &first.deformer_names,
+                    param_groups: &first.param_groups,
+                    editing: Default::default(),
+                },
+                Cmo3Editor::Latest,
+                &bytes,
+            )
+            .unwrap()
+        };
+        // untouched: the file itself
+        match onto(&model) {
+            Patched::Done { bytes: out, changed } => {
+                assert_eq!(changed, 0);
+                assert!(out == bytes, "an unchanged model is not the source file");
+            }
+            Patched::Rebuild(why) => panic!("unchanged model: {why}"),
+        }
+        // one point of one keyform moved: that mesh alone differs
+        let at = model.art_meshes.iter().position(|m| !m.positions.is_empty()).unwrap();
+        let moved = model.art_meshes[at].positions[0] + 0.01;
+        model.art_meshes[at].positions[0] = moved;
+        let out = match onto(&model) {
+            Patched::Done { bytes, changed } => {
+                assert_eq!(changed, 1);
+                bytes
+            }
+            Patched::Rebuild(why) => panic!("moved point: {why}"),
+        };
+        let second = from_cmo3(&out, "raiju").unwrap();
+        for (i, (a, b)) in second
+            .imported
+            .model
+            .art_meshes
+            .iter()
+            .zip(&first.imported.model.art_meshes)
+            .enumerate()
+        {
+            if i == at {
+                assert!((a.positions[0] - moved).abs() < 1e-5, "the moved point came back");
+                assert_eq!(a.positions[1..], b.positions[1..]);
+            } else {
+                assert_eq!(a.positions, b.positions, "{} was not touched", a.id);
+            }
+        }
+        // a mesh redrawn is not a change of values
+        model.art_meshes[at].indices.truncate(3);
+        assert!(matches!(onto(&model), Patched::Rebuild(_)));
+    }
+
     #[test]
     fn the_sample_project_survives_a_rewrite() {
         let Some(bytes) = corpus("Raiuji Vtuber model2.cmo3") else { return };
@@ -664,6 +1279,7 @@ mod tests {
             mesh_names: &first.imported.mesh_names,
             deformer_names: &[],
             param_groups: &first.param_groups,
+            editing: Default::default(),
         })
         .unwrap();
         let second = from_cmo3(&written, "raiju").unwrap();
@@ -674,6 +1290,15 @@ mod tests {
         assert_eq!(first.param_groups, second.param_groups);
         assert_eq!(first.param_names, second.param_names);
         assert_eq!(first.imported.mesh_names, second.imported.mesh_names);
+        // glue comes in and goes back out, pair for pair
+        assert!(!a.glues.is_empty());
+        assert_eq!(a.glues.len(), b.glues.len());
+        for (x, y) in a.glues.iter().zip(&b.glues) {
+            assert_eq!((x.art_mesh_a, x.art_mesh_b), (y.art_mesh_a, y.art_mesh_b), "{}", x.id);
+            assert_eq!(x.indices, y.indices, "{}", x.id);
+            assert_eq!(x.weights, y.weights, "{}", x.id);
+            assert_eq!(x.intensities, y.intensities, "{}", x.id);
+        }
         // blend, double sided and inverted mask: the six Multiply meshes
         // stay Multiply and every mesh keeps both sides
         use ayatsuri_format::model::flags;
@@ -688,11 +1313,24 @@ mod tests {
             a.physics.as_ref().map(|p| p.groups.len()),
             b.physics.as_ref().map(|p| p.groups.len())
         );
-        assert_eq!(
-            second.within.0, second.within.1,
-            "every mesh rests where it did: {:?}",
-            second.off
-        );
+        // every mesh rests where it did: the two models posed at their
+        // defaults agree (a mesh's base points say where its art is, not
+        // where it rests, so they are no measure of this)
+        let rest = |m: &ayatsuri_format::model::Model| {
+            let mut p = ayatsuri_core::Puppet::new(m.clone());
+            p.update();
+            p.drawables()
+                .map(|d| (m.art_meshes[d.mesh].id.clone(), d.positions.to_vec()))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let (ra, rb) = (rest(a), rest(b));
+        assert_eq!(ra.len(), rb.len());
+        for (id, pa) in &ra {
+            let pb = rb.get(id).expect("the mesh");
+            assert_eq!(pa.len(), pb.len(), "{id}");
+            let off = pa.iter().zip(pb).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
+            assert!(off < 1e-4, "{id} rests elsewhere, off by {off}");
+        }
         for d in &a.deformers {
             let e = b
                 .deformers

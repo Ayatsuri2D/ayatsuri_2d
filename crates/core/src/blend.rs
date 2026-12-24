@@ -75,13 +75,37 @@ fn quadratic(keys: &[f32], a: usize, x: f32) -> Option<[(usize, f32); 3]> {
     ])
 }
 
+/// Ellipse weights of keys `a`, `a+1`, `a+2` at value `x`: the ellipse
+/// through the three keyforms on which each sits at its key value read as
+/// an angle in degrees, times `scale`. This is the orbit Cubism Editor's
+/// ellipse interpolation draws (measured on its projects: keys -30, 0, 30
+/// give the arc of a 60 degree turn), so the parameter's range sets how
+/// far round the orbit the keys are, and a small range comes out as the
+/// parabola. None when the angles are too close to tell apart.
+fn elliptic(keys: &[f32], a: usize, x: f32, scale: f32) -> Option<[(usize, f32); 3]> {
+    let half = |v: f32| f64::from(v) * f64::from(scale).to_radians() * 0.5;
+    let (h0, h1, h2) = (half(*keys.get(a)?), half(*keys.get(a + 1)?), half(*keys.get(a + 2)?));
+    let h = half(x);
+    let (d01, d02, d12) = ((h0 - h1).sin(), (h0 - h2).sin(), (h1 - h2).sin());
+    if d01.abs() < 1e-7 || d02.abs() < 1e-7 || d12.abs() < 1e-7 {
+        return None;
+    }
+    let (s0, s1, s2) = ((h - h0).sin(), (h - h1).sin(), (h - h2).sin());
+    Some([
+        (a, (s1 * s2 / (d01 * d02)) as f32),
+        (a + 1, (s0 * s2 / (-d01 * d12)) as f32),
+        (a + 2, (s0 * s1 / (d02 * d12)) as f32),
+    ])
+}
+
 /// Extended interpolation's weights for a value `t` of the way through the
 /// span from key `i` to `i + 1`: a smooth curve through the keyforms instead
 /// of the straight line, so a sway between turned keys keeps its size. The
-/// two parabolas either side of the span are blended across it, which keeps
-/// the motion smooth through every key. Ellipse's `scale` pushes the curve
-/// further from (above 1) or back toward (below 1) the straight line. Needs
-/// three keys; fewer stay linear.
+/// curves through the three keys either side of the span are blended across
+/// it, which keeps the motion smooth through every key. Ellipse takes the
+/// orbit Cubism's does (see `elliptic`), with `scale` multiplying the angle
+/// the keys stand for; SNS takes the parabola. Needs three keys; fewer stay
+/// linear.
 pub fn curve_weights(keys: &[f32], i: usize, t: f32, kind: CurveKind, out: &mut Vec<Corner>) {
     out.clear();
     out.push((i, 1.0 - t));
@@ -91,8 +115,15 @@ pub fn curve_weights(keys: &[f32], i: usize, t: f32, kind: CurveKind, out: &mut 
         return;
     }
     let x = lo + (hi - lo) * t;
-    let left = if i >= 1 { quadratic(keys, i - 1, x) } else { None };
-    let right = quadratic(keys, i, x);
+    let three = |a: usize| match kind {
+        // angles too small to tell apart are the parabola's limit anyway
+        CurveKind::Ellipse { scale, .. } => {
+            elliptic(keys, a, x, scale).or_else(|| quadratic(keys, a, x))
+        }
+        CurveKind::Sns { .. } => quadratic(keys, a, x),
+    };
+    let left = if i >= 1 { three(i - 1) } else { None };
+    let right = three(i);
     let mut curve: Vec<Corner> = Vec::with_capacity(4);
     let mut add = |w: &[(usize, f32)], f: f32| {
         for &(k, v) in w {
@@ -111,20 +142,7 @@ pub fn curve_weights(keys: &[f32], i: usize, t: f32, kind: CurveKind, out: &mut 
         (None, Some(r)) => add(&r, 1.0),
         (None, None) => return,
     }
-    let scale = match kind {
-        CurveKind::Ellipse { scale, .. } => scale,
-        CurveKind::Sns { .. } => 1.0,
-    };
-    // the straight line plus `scale` times the curve's bend away from it
-    for c in out.iter_mut() {
-        c.1 *= 1.0 - scale;
-    }
-    for &(k, v) in &curve {
-        match out.iter_mut().find(|c| c.0 == k) {
-            Some(c) => c.1 += v * scale,
-            None => out.push((k, v * scale)),
-        }
-    }
+    *out = curve;
 }
 
 /// Build the 2^N keyform corners for a binding at the given parameter values.
@@ -192,6 +210,36 @@ mod tests {
     use ayatsuri_format::model::BindingAxis;
 
     const EPS: (f32, f32) = (0.001, 0.0015);
+
+    #[test]
+    fn an_ellipse_takes_the_orbit_cubism_draws() {
+        // measured on a Cubism project keyed at -30, 0, 30: the key added
+        // at -20 is 0.567 A + 0.55 B - 0.117 C, the arc of a turn
+        let keys = [-30.0, 0.0, 30.0];
+        let kind = CurveKind::Ellipse { points: 5, scale: 1.0 };
+        let mut ws = Vec::new();
+        curve_weights(&keys, 0, 1.0 / 3.0, kind, &mut ws);
+        let w = |k: usize| ws.iter().find(|c| c.0 == k).map_or(0.0, |c| c.1);
+        let (alpha, theta) = (30f32.to_radians(), (-20f32).to_radians());
+        let (a, b) = (theta.sin() / alpha.sin(), (1.0 - theta.cos()) / (1.0 - alpha.cos()));
+        assert!((w(2) - w(0) - a).abs() < 1e-5 && (w(0) + w(2) - b).abs() < 1e-5, "{ws:?}");
+        assert!((w(0) - 0.567).abs() < 1e-3 && (w(1) - 0.55).abs() < 1e-3, "{ws:?}");
+        // a point turned about a pivot stays on its circle between the keys
+        let at = |deg: f32| (deg.to_radians().sin(), deg.to_radians().cos());
+        let (x, y) = [at(-30.0), at(0.0), at(30.0)]
+            .iter()
+            .enumerate()
+            .fold((0.0, 0.0), |s, (k, q)| (s.0 + w(k) * q.0, s.1 + w(k) * q.1));
+        assert!((x.hypot(y) - 1.0).abs() < 1e-5);
+        // on a small range the keys are close on the orbit: the parabola
+        let keys = [0.0, 0.5, 1.0];
+        let mut sns = Vec::new();
+        curve_weights(&keys, 0, 0.5, kind, &mut ws);
+        curve_weights(&keys, 0, 0.5, CurveKind::Sns { points: 5 }, &mut sns);
+        for (e, s) in ws.iter().zip(&sns) {
+            assert!(e.0 == s.0 && (e.1 - s.1).abs() < 1e-4, "{ws:?} {sns:?}");
+        }
+    }
 
     #[test]
     fn segment_finds_midpoints_and_snaps() {

@@ -104,6 +104,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, eframe_frame: &mut eframe::Frame) {
+        DREW.store(true, std::sync::atomic::Ordering::Relaxed);
         // a bug in one frame must never take the whole editor down: the
         // panic hook has already logged it with a backtrace, the editor
         // rescues the work and shows what happened
@@ -139,6 +140,36 @@ impl Drop for App {
             self.editor.emergency_save();
         } else {
             self.editor.clean_exit();
+        }
+    }
+}
+
+/// Set by the first frame: a failure before it is the window or the GPU,
+/// not the editor.
+static DREW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The window never drew a frame: the GPU backend wgpu picked could not
+/// take it (a laptop whose Vulkan driver is for the card the screen is not
+/// on refuses the surface). Start again on OpenGL, once, and only when
+/// nobody chose a backend. True when the new editor was started.
+fn relaunch_on_opengl() -> bool {
+    if DREW.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var_os("WGPU_BACKEND").is_some()
+        || std::env::var_os("AYATSURI_OPENGL").is_some()
+    {
+        return false;
+    }
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(std::env::args_os().skip(1)).env("WGPU_BACKEND", "gl").env("AYATSURI_OPENGL", "1");
+    match cmd.spawn() {
+        Ok(_) => {
+            log::warn!("the window could not open on this GPU backend; starting again on OpenGL");
+            true
+        }
+        Err(e) => {
+            log::error!("could not start again on OpenGL: {e}");
+            false
         }
     }
 }
@@ -288,9 +319,15 @@ fn main() -> eframe::Result {
         )
     }));
     match run {
+        Ok(Err(e)) if relaunch_on_opengl() => {
+            log::warn!("first try: {e}");
+            Ok(())
+        }
         Ok(result) => result,
         Err(_) => {
-            relaunch_after_crash();
+            if !relaunch_on_opengl() {
+                relaunch_after_crash();
+            }
             Ok(())
         }
     }

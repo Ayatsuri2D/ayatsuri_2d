@@ -1104,6 +1104,7 @@ impl EditorUi {
             transparent: true,
             texture_size: None,
             warnings: None,
+            cmo3_editor: ayatsuri_import::Cmo3Editor::default(),
         });
         dlg.tab = tab;
         dlg.warnings = None;

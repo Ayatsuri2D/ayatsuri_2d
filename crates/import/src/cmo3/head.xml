@@ -92,11 +92,14 @@
 <?import com.live2d.cubism.doc.model.interpolator.KeyformGridAccessKey?>
 <?import com.live2d.cubism.doc.model.interpolator.KeyformGridSource?>
 <?import com.live2d.cubism.doc.model.interpolator.KeyformOnGrid?>
+<?import com.live2d.cubism.doc.model.interpolator.extendedInterpolation.CExtendedInterpolationExtension?>
 <?import com.live2d.cubism.doc.model.interpolator.extendedInterpolation.ExtendedInterpolationType?>
 <?import com.live2d.cubism.doc.model.morphTarget.KeyFormMorphTarget?>
 <?import com.live2d.cubism.doc.model.morphTarget.KeyFormMorphTargetSet?>
+<?import com.live2d.cubism.doc.model.morphTarget.MorphTargetBlendWeightConstraint?>
 <?import com.live2d.cubism.doc.model.morphTarget.MorphTargetBlendWeightConstraintSet?>
 <?import com.live2d.cubism.doc.model.morphTarget.MorphTargetEditBaseParameterMap?>
+<?import com.live2d.cubism.doc.model.morphTarget.extendedInterpolation.ExtendedKeyFormMorphTargetSet?>
 <?import com.live2d.cubism.doc.model.motionSync.CMotionSyncSettingSourceSet?>
 <?import com.live2d.cubism.doc.model.options.edition.EditorEdition?>
 <?import com.live2d.cubism.doc.model.param.CParameterSource?>

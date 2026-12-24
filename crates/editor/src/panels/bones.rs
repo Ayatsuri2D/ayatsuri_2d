@@ -52,6 +52,8 @@ pub(super) struct BoneOpts {
     /// A bone hanging from another bone keeps its joint on its parent: the
     /// arrow turns and scales it but does not slide its joint away.
     pub(super) lock_joints: bool,
+    /// Add physics also makes the up and down group.
+    pub(super) physics_y: bool,
 }
 
 impl Default for BoneOpts {
@@ -66,6 +68,7 @@ impl Default for BoneOpts {
             ik_chain: 0,
             show_all: false,
             lock_joints: true,
+            physics_y: false,
         }
     }
 }
@@ -959,6 +962,19 @@ pub(super) fn bind_message(e: BindError) -> &'static str {
 }
 
 /// What a failed Add IK says.
+pub(super) fn chain_physics_message(
+    e: ayatsuri_core::bone_edit::ChainPhysicsError,
+) -> &'static str {
+    use ayatsuri_core::bone_edit::ChainPhysicsError as E;
+    match e {
+        E::NotChain => tr("Pick the bones of one chain, each the child of another of them."),
+        E::HasIk => {
+            tr("A bone of this chain has IK, which would hold it still. Remove the IK first.")
+        }
+        E::Keys => tr("The chain's parameters could not be made."),
+    }
+}
+
 pub(super) fn ik_message(e: IkError) -> &'static str {
     match e {
         IkError::ChainLength => {

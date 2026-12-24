@@ -751,6 +751,26 @@ mod tests {
     }
 
     #[test]
+    fn bone_rows_pick_a_bone_and_its_child_together() {
+        let mut ed = EditorUi::new();
+        ed.session = Some(session());
+        let order = [0, 1, 2];
+        ed.run_bone_cmd(BoneCmd::Pick(0, false, false), &order);
+        ed.run_bone_cmd(BoneCmd::Pick(1, false, true), &order);
+        assert_eq!(ed.def_pick, vec![0, 1], "the child bone stays in the pick");
+        assert_eq!(ed.bones.pick, vec![0, 1]);
+        assert_eq!(ed.selected, Some(Sel::Deformer(1)));
+        // Shift takes the run of rows
+        ed.run_bone_cmd(BoneCmd::Pick(0, false, false), &order);
+        ed.run_bone_cmd(BoneCmd::Pick(2, true, false), &order);
+        assert_eq!(ed.def_pick, vec![0, 1, 2]);
+        // and Ctrl on a picked row takes it out
+        ed.run_bone_cmd(BoneCmd::Pick(1, false, true), &order);
+        assert_eq!(ed.def_pick, vec![0, 2]);
+        assert_eq!(ed.bones.pick, vec![0, 2]);
+    }
+
+    #[test]
     fn a_bone_dropped_on_an_armature_row_files_its_chain() {
         let mut ed = EditorUi::new();
         ed.session = Some(session());

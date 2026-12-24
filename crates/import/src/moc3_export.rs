@@ -489,6 +489,15 @@ pub fn has_bones(model: &Model) -> bool {
 /// plain keys along its curve, the way Cubism hands it to the runtime.
 /// None when there is nothing to change.
 pub(crate) fn export_copy(model: &Model) -> Result<Option<Model>, ImportError> {
+    export_copy_with(model, |_, _| false)
+}
+
+/// `export_copy`, leaving the curve on the objects `keeps` picks out of
+/// the bone-baked model: a project stores those as Cubism's own setting.
+pub(crate) fn export_copy_with(
+    model: &Model,
+    keeps: impl Fn(&Model, ayatsuri_core::edit::Target) -> bool,
+) -> Result<Option<Model>, ImportError> {
     let mut copy = if has_bones(model) {
         let (m, report) = ayatsuri_core::bake::bake_bones(model).map_err(|e| err(e.to_string()))?;
         log::info!("export: {}", report.line(model.canvas.pixels_per_unit));
@@ -501,7 +510,12 @@ pub(crate) fn export_copy(model: &Model) -> Result<Option<Model>, ImportError> {
     };
     if ayatsuri_core::edit::has_curves(copy.as_ref().unwrap_or(model)) {
         let m = copy.get_or_insert_with(|| model.clone());
-        ayatsuri_core::edit::bake_curves(m);
+        let kept: std::collections::HashSet<_> = (0..m.deformers.len())
+            .map(ayatsuri_core::edit::Target::Deformer)
+            .chain((0..m.art_meshes.len()).map(ayatsuri_core::edit::Target::ArtMesh))
+            .filter(|&t| keeps(m, t))
+            .collect();
+        ayatsuri_core::edit::bake_curves_on(m, |t| !kept.contains(&t));
     }
     Ok(copy)
 }
