@@ -2,6 +2,16 @@
 
 ## Unreleased
 ### Added
+- **Physics on a bone chain.** Pick the bones of one chain in the Bones
+  tool and press Add physics. Each bone gets a parameter that turns it
+  by up to 30 degrees either way, and a new physics group gets one
+  pendulum stage per bone, as long as the bone, listening to the head
+  and body angle parameters the model has. Everything made is ordinary
+  parameters and physics, so it exports to moc3 and runs in the SDK like
+  any other. A chain with IK on it is refused, since the IK would hold
+  it still. With Up and down too ticked, a second group answers the
+  head going up and down through two parameters for the whole chain:
+  one curls it, the tip the most, and one stretches and squashes it.
 - **cmo3 export for Cubism 5.2.** The cmo3 tab of Export has a For
   choice: Cubism 5.3 and later (the default), or Cubism 5.2. A model
   with a 5.3 blend mode targets Cubism 5.3, which 5.2 does not know: it
@@ -11,6 +21,62 @@
   mode, listed in the log.
 
 ### Fixed
+- **Extended interpolation to and from Cubism projects.** A parameter set
+  to Ellipse or SNS interpolation in Cubism Editor came into Ayatsuri as
+  plain straight-line keys, and one set in Ayatsuri went out to a .cmo3 as
+  a row of extra keys with the setting lost. A project now keeps it both
+  ways: the object keeps its own keys, and the method, the number of
+  points and the scale are read and written the way Cubism Editor stores
+  them. This covers a warp deformer or art mesh keyed on that one
+  parameter; an object on several parameters, or with blend shapes, still
+  goes out with the keys along its curve.
+- **Ellipse interpolation follows Cubism's orbit.** Ellipse drew a
+  parabola through the keys, which sat a few pixels off what Cubism
+  Editor draws for the same keys. It now takes Cubism's ellipse, measured
+  on its projects: each key value is read as an angle in degrees round
+  the orbit, so keys at -30, 0 and 30 give the arc of a 60 degree turn,
+  and Scale multiplies that angle. Models with Ellipse interpolation on a
+  wide parameter range move slightly differently between keys than
+  before; on a small range (0 to 1) the curve is unchanged.
+- **A mesh weighted down a long bone chain in Cubism.** Exported to moc3
+  or cmo3, a mesh weighted to a chain of bones took a keyform for every
+  combination of its bones' keys, three times as many for each bone: a
+  tail on six swinging bones came to 2673 keyforms and a 31 MB project
+  that Cubism Editor crawled through. Past 64 keyforms such a mesh now
+  goes under one warp deformer per bone, each inside the one before and
+  keyed on its own bone alone, so the keyforms add up: the same tail is
+  one mesh keyform and a 3 MB project. A point weighted to one bone
+  lands where it did; where bones blend, and when the whole chain curls
+  hard at once, the shape comes close and not exact, and the export log
+  gives the distance. Shorter chains keep their exact mesh keyforms.
+- **Glue in Cubism projects.** Opening a .cmo3 dropped its glue, so a
+  mesh that relies on glue showed its raw keyforms: a face glued to its
+  blush and line folded in on itself at head turns. Glue now comes in
+  with the project, and goes back out when you export a .cmo3.
+- **Missing meshes in an exported Cubism project.** A mirrored mesh, or
+  one with a few folded triangles, came out with back-face culling on, so
+  Cubism Editor hid it or cut holes in it (an eye gone, a slanted block
+  across the face). Those meshes now go out double-sided, as they show
+  here.
+- **A .cmo3 export keeps the Cubism project it came from.** A model
+  opened from a .cmo3 is exported onto that project: with nothing changed
+  the file comes out as it went in, and after an edit to keyforms,
+  opacity, draw order, colours, parameter ranges or names only those
+  values change. Layers, edit points, UVs and the rest of the Cubism
+  Editor data stay. A change to the structure (meshes, keys, parents,
+  parts) still writes the project from the model, and the log says why.
+- **Cubism 5.2 project details.** Glue is listed under a part and the
+  root deformer carries the ID Cubism expects, which the Editor had to
+  repair on load before; the "Cubism 5.2" choice stamps a 5.2.0 file
+  version.
+- **The Parts palette of a Cubism project.** A .cmo3 comes in with every
+  folder it has: folders of one name stay apart, empty folders stay, and
+  each keeps its ID. Locks, hidden objects, parameter descriptions, 2D
+  parameter pads, glue with no points yet and the folder each glue sits
+  in go back out in a .cmo3 export, also after the source project is
+  gone.
+- **Start-up on a second graphics card.** When the window cannot be made
+  on Vulkan, the app starts once more on OpenGL.
 - **IDs in Cubism projects.** Cubism Editor refuses an ID with a space,
   a symbol or a letter outside ASCII (`X1 Hair`, `R_Eye_60°`) and renames
   it on load, where two renames can clash and keyforms end up on the
@@ -18,6 +84,20 @@
   and `_` only and never repeat; the old ID stays as the name.
 - **A parameter in two folders** is written in the first one only, as
   Cubism Editor expects.
+- **Art sliding inside meshes in Cubism projects.** A mesh's base points
+  were written at its default pose. Cubism reads the art through those
+  points, so on a rig whose default pose bends its meshes (any model
+  brought in from a .moc3, or a default key that was edited) the art slid
+  inside the mesh: smeared faces, doubled lines. The points now sit on
+  the art, and the keyforms alone place the mesh.
+- **Blend shape weight limits in Cubism projects** were dropped both ways;
+  they are now written and read, with the class line Cubism Editor needs
+  to load them: without it the Editor opened the project with no limits,
+  so every blend shape applied in full.
+- **Rotation deformer base angles** were read as zero from a .cmo3, which
+  moved every mesh under such a deformer.
+- **A mesh resting wholly off the canvas** lost its art in a Cubism
+  project, and the project could not be opened again here.
 - **Blend shapes in Cubism projects.** Exporting a .cmo3 dropped every
   blend shape, and opening one left them out too. Blend shape parameters,
   and the blend shapes on art meshes, warp and rotation deformers, now go

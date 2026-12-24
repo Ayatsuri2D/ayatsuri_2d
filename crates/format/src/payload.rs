@@ -390,6 +390,30 @@ pub struct DisplayInfo {
     pub hidden_meshes: Vec<u32>,
     pub hidden_parts: Vec<u32>,
     pub hidden_deformers: Vec<u32>,
+    /// The Cubism Editor project the model was imported from: where it
+    /// was, its size, and a hash of its bytes. While that file is still
+    /// there and unchanged, a .cmo3 export starts from it, so what the
+    /// model does not hold (paint layers, the atlas, edit points) goes
+    /// back out as it came in. None in older files and other models.
+    pub cmo3_source: Option<(String, u64, u64)>,
+    /// What a Cubism Editor project says that the model has no place for,
+    /// so a .cmo3 export gives it back. Empty in models made here.
+    pub cubism: CubismKeep,
+}
+
+/// Cubism Editor data a model does not hold, by the ID of what it is
+/// about: an ID that was renamed or deleted since simply finds nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CubismKeep {
+    /// A parameter's ID and its description.
+    pub param_notes: Vec<(String, String)>,
+    /// The IDs of the locked meshes, deformers and parts.
+    pub locked_meshes: Vec<String>,
+    pub locked_deformers: Vec<String>,
+    pub locked_parts: Vec<String>,
+    /// A glue's ID and the ID of the part it is listed under.
+    pub glue_parts: Vec<(String, String)>,
 }
 
 /// A guide image on the canvas: the file as it came in, where it sits

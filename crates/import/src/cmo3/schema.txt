@@ -204,6 +204,12 @@ class CEditableMeshExtension 120
  field super 120 ACExtension
 class CEffectParameterGroups 1
  field _parameterGroups 1 hash_map
+class CExtendedInterpolationExtension 1
+ field _extendedKeyformMorphTargetSet 1 ExtendedKeyFormMorphTargetSet
+ field extendedKeyformGridSource 1 KeyformGridSource
+ field morphTargetExtendedKeyforms 1 carray_list
+ field normalExtendedKeyforms 1 carray_list
+ field super 1 ACExtension
 class CExtensionGuid 575
  attr note 575
  attr uuid 575
@@ -601,6 +607,9 @@ class EnvValueSet 270
  field value 270 CLayerSelectorMap CLayeredImageGuid
 class ExtendedInterpolationType 103
  attr v 103
+class ExtendedKeyFormMorphTargetSet 1
+ field _morphTargets 1 carray_list
+ field extendedInterpolationSettings 1 hash_map
 class FilterEnv 135
  field envValues 135 hash_map
  field parentEnv 135 null
@@ -741,6 +750,11 @@ class ModelImageFilterSet 135
  field super 135 FilterSet
 class ModelViewerSetting 1
  field trackCursorSettings 1 array_list
+class MorphTargetBlendWeightConstraint 2
+ field blendWeight 2 f
+ field constraintParameterGuid 2 CParameterGuid
+ field constraintParameterValue 2 f
+ field morphTargetParameterGuid 2 CParameterGuid
 class MorphTargetBlendWeightConstraintSet 272
  field _constraints 272 carray_list
 class MorphTargetEditBaseParameterMap 2
@@ -834,7 +848,7 @@ class short-array 120
  attr count 120
 items ACDrawableSource.clipGuidList CDrawableGuid
 items ACLayerGroup._children CLayer CLayerGroup
-items ACParameterControllableSource._extensions CControllerExtension CDeformerOriginalShapeExtension CEditableMeshExtension CMeshGeneratorExtension CTextureInputExtension CTopologyObserverExtension CWarpDeformerBezierExtension
+items ACParameterControllableSource._extensions CControllerExtension CDeformerOriginalShapeExtension CEditableMeshExtension CExtendedInterpolationExtension CMeshGeneratorExtension CTextureInputExtension CTopologyObserverExtension CWarpDeformerBezierExtension
 items CAffecterSourceSet._sources CGlueSource
 items CArtMeshSource.keyforms CArtMeshForm
 items CCachedImageManager.cachedImages CCachedImage
@@ -846,6 +860,7 @@ items CControllerExtension.targetPoints TargetPoint
 items CDeformerSourceSet._sources CRotationDeformerSource CWarpDeformerSource
 items CDrawableSourceSet._sources CArtMeshSource
 items CEffectParameterGroups._parameterGroups entry
+items CExtendedInterpolationExtension.normalExtendedKeyforms CArtMeshForm CWarpDeformerForm
 items CGlueSource.keyforms CGlueForm
 items CLayerSelectorMap._imageToLayerInput entry
 items CModelImage.linkedRawImageGuids CLayeredImageGuid
@@ -887,5 +902,6 @@ items KeyformGridSource.keyformBindings KeyformBindingSource
 items KeyformGridSource.keyformsOnGrid KeyformOnGrid
 items LayerSet._layerEntryList CLayer CLayerGroup
 items ModelViewerSetting.trackCursorSettings TrackCursorSetting
+items MorphTargetBlendWeightConstraintSet._constraints MorphTargetBlendWeightConstraint
 items TargetPoint.effects Effect
 items entry.value CLayerInputData CParameterGuid

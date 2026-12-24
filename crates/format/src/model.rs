@@ -140,8 +140,9 @@ pub struct AxisCurve {
 }
 
 /// How the keyforms between keys follow a curve. `points` is how many keys
-/// a moc3 export adds between two keys to carry the curve; `scale` bends
-/// an ellipse's orbit further out (1 is the plain curve through the keys).
+/// a moc3 export adds between two keys to carry the curve. An ellipse reads
+/// each key value as an angle in degrees round its orbit, as Cubism does;
+/// `scale` multiplies that angle (1 takes the values as they are).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum CurveKind {
     Ellipse { points: u8, scale: f32 },

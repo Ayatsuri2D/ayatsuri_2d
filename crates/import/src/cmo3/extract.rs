@@ -47,6 +47,8 @@ fn err(msg: impl Into<String>) -> ImportError {
 pub struct Binding {
     pub param: String,
     pub keys: Vec<f32>,
+    /// Extended interpolation on this parameter, when the project sets it.
+    pub curve: Option<ayatsuri_format::model::CurveKind>,
 }
 
 /// One keyform: where it sits on the binding grid, and what it holds.
@@ -84,21 +86,42 @@ pub struct Mesh {
     pub forms: Vec<Form>,
     /// Blend shape keys: parameter id, key value and the whole form there.
     pub shapes: Vec<(String, f32, Form)>,
+    /// Blend shape weight limits, a graph point each: the shape's
+    /// parameter, the parameter the graph reads, its value, the limit.
+    pub limits: Vec<(String, String, f32, f32)>,
     /// Blend, double sided and inverted mask, as the model's mesh flags.
     pub flags: u8,
     /// Colour and alpha blend.
     pub blend: Blend,
+    /// The eye and the lock of the Parts palette.
+    pub visible: bool,
+    pub locked: bool,
+}
+
+/// Glue between two meshes: paired points pull toward each other.
+pub struct Glue {
+    pub id: String,
+    /// The two meshes, indices into the sorted mesh list.
+    pub a: usize,
+    pub b: usize,
+    pub bindings: Vec<Binding>,
+    /// Each keyform's place on the binding grid and its intensity.
+    pub intensities: Vec<(Vec<usize>, f32)>,
+    /// Per pair entry (even = mesh a, odd = mesh b): the point's weight
+    /// and its index in its own mesh.
+    pub weights: Vec<f32>,
+    pub points: Vec<u16>,
+    /// The Parts palette folder it sits in, outermost first.
+    pub parts: Vec<String>,
 }
 
 pub enum DeformerKind {
     /// `quad` is the project's isQuadTransform: bilinear cells when true,
     /// cells split into two triangles when false.
-    Warp {
-        cols: u32,
-        rows: u32,
-        quad: bool,
-    },
-    Rotation,
+    Warp { cols: u32, rows: u32, quad: bool },
+    /// `base_angle` is the project's baseAngle, added to every keyform's
+    /// angle.
+    Rotation { base_angle: f32 },
 }
 
 pub struct Deformer {
@@ -114,6 +137,21 @@ pub struct Deformer {
     pub forms: Vec<Form>,
     /// Blend shape keys: parameter id, key value and the whole form there.
     pub shapes: Vec<(String, f32, Form)>,
+    /// Blend shape weight limits, a graph point each: the shape's
+    /// parameter, the parameter the graph reads, its value, the limit.
+    pub limits: Vec<(String, String, f32, f32)>,
+    /// The eye and the lock of the Parts palette.
+    pub visible: bool,
+    pub locked: bool,
+}
+
+/// A Parts palette folder.
+pub struct PartInfo {
+    /// Its path as [`part_key`]s, outermost first.
+    pub path: Vec<String>,
+    pub id: String,
+    pub visible: bool,
+    pub locked: bool,
 }
 
 pub struct Param {
@@ -126,6 +164,9 @@ pub struct Param {
     pub decimals: i32,
     /// Cubism's MORPH_TARGET type: the parameter drives blend shapes.
     pub blend_shape: bool,
+    pub description: String,
+    /// Shown as one 2D pad with the parameter after it.
+    pub combined: bool,
     pub folder: String,
     pub folder_rank: i64,
 }
@@ -159,6 +200,20 @@ pub struct Extract {
     pub params: Vec<Param>,
     pub physics_fps: f32,
     pub physics: Vec<PhysGroup>,
+    pub glues: Vec<Glue>,
+    /// Every Parts palette folder but the root, in file order.
+    pub parts: Vec<PartInfo>,
+}
+
+/// A folder's name with its guid behind a separator no name holds, so two
+/// folders of one name under one parent are not taken for one.
+pub(super) fn part_key(name: &str, guid: &str) -> String {
+    format!("{name}\u{1}{guid}")
+}
+
+/// The name in a [`part_key`].
+pub(super) fn part_name(key: &str) -> &str {
+    key.split('\u{1}').next().unwrap_or(key)
 }
 
 /// Depth-first descendants of a node, the node included.
@@ -198,7 +253,8 @@ struct Ctx<'a> {
     doc: &'a Doc,
     forms_by_guid: HashMap<String, usize>,
     param_of_uuid: HashMap<String, String>,
-    parts: HashMap<String, (String, Option<String>)>,
+    /// Parts by guid ref: name, parent guid ref and ID.
+    parts: HashMap<String, (String, Option<String>, String)>,
 }
 
 impl Ctx<'_> {
@@ -250,6 +306,34 @@ impl Ctx<'_> {
         out
     }
 
+    /// A controllable's blend shape weight limits, one graph point a
+    /// record: (shape parameter id, limiting parameter id, value, limit).
+    fn weight_limits(&self, ctrl: usize) -> Vec<(String, String, f32, f32)> {
+        let doc = self.doc;
+        let mut out = Vec::new();
+        let Some(list) = doc
+            .field(ctrl, "keyformMorphTargetSet")
+            .and_then(|set| doc.field(set, "blendWeightConstraintSet"))
+            .and_then(|set| doc.field_raw(set, "_constraints"))
+        else {
+            return out;
+        };
+        let param = |c: usize, name: &str| {
+            doc.uuid_field(c, name).and_then(|u| self.param_of_uuid.get(&u).cloned())
+        };
+        for c in doc.items(list) {
+            let (Some(shape), Some(by)) =
+                (param(c, "morphTargetParameterGuid"), param(c, "constraintParameterGuid"))
+            else {
+                continue;
+            };
+            let value = doc.float_field(c, "constraintParameterValue").unwrap_or(0.0);
+            let weight = doc.float_field(c, "blendWeight").unwrap_or(1.0).clamp(0.0, 1.0);
+            out.push((shape, by, value, weight));
+        }
+        out
+    }
+
     /// (bindings, forms as (grid coords, form node)) for a controllable.
     fn keyforms(&self, ctrl: usize, src: usize) -> (Vec<Binding>, Vec<(Vec<usize>, usize)>) {
         let doc = self.doc;
@@ -275,7 +359,22 @@ impl Ctx<'_> {
                     .uuid_field(b, "parameterGuid")
                     .and_then(|u| self.param_of_uuid.get(&u).cloned())
                     .unwrap_or_default();
-                bindings.push(Binding { param, keys });
+                // extended interpolation: the object keeps its own keys and
+                // the setting; the keys Cubism adds along the curve live in
+                // an extension, which is left for the curve to draw again
+                let points = doc.int_field(b, "insertPointCount").unwrap_or(5).clamp(1, 20) as u8;
+                let scale = doc.float_field(b, "extendedInterpolationScale").unwrap_or(1.0);
+                let curve = match doc
+                    .field(b, "extendedInterpolationType")
+                    .and_then(|t| doc.attr(t, "v"))
+                {
+                    Some("ELLIPSE") => {
+                        Some(ayatsuri_format::model::CurveKind::Ellipse { points, scale })
+                    }
+                    Some("SNS_CURVE") => Some(ayatsuri_format::model::CurveKind::Sns { points }),
+                    _ => None,
+                };
+                bindings.push(Binding { param, keys, curve });
                 if let Some(k) = key {
                     slot.insert(k, i);
                 }
@@ -340,6 +439,8 @@ impl Ctx<'_> {
         (color("multiplyColor", 1.0), color("screenColor", 0.0))
     }
 
+    /// The Parts palette folders down to a part, outermost first, each as
+    /// a [`part_key`]: two folders of one name stay two folders.
     fn part_path(&self, mut gid: Option<String>) -> Vec<String> {
         let mut out = Vec::new();
         let mut hops = 0;
@@ -348,13 +449,14 @@ impl Ctx<'_> {
             if hops > 64 {
                 break;
             }
-            let Some((name, parent)) = self.parts.get(&g) else { break };
-            out.push(name.clone());
+            let Some((name, parent, _)) = self.parts.get(&g) else { break };
+            // the root part is Cubism's, not the artist's
+            if name != "Root Part" {
+                out.push(part_key(name, &g));
+            }
             gid = parent.clone();
         }
         out.reverse();
-        // the root part is Cubism's, not the artist's
-        out.retain(|p| p != "Root Part");
         out
     }
 }
@@ -390,8 +492,9 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             param_of_uuid.entry(u.to_string()).or_insert_with(|| note.to_string());
         }
     }
-    // parts: guid ref -> (name, parent guid ref)
+    // parts: guid ref -> (name, parent guid ref, id), and their file order
     let mut parts = HashMap::new();
+    let mut part_order: Vec<(String, bool, bool)> = Vec::new();
     for &el in doc.all("CPartSource") {
         if doc.attr(el, "xs.id").is_none() {
             continue;
@@ -411,9 +514,23 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             }
             at = doc.field_raw(p, "super");
         }
-        parts.insert(gid.to_string(), (name, parent));
+        let id = doc.field(el, "id").and_then(|i| doc.attr(i, "idstr")).unwrap_or("").to_string();
+        let flag = |name: &str, default: bool| {
+            doc.walk_super(el, name).map_or(default, |n| doc.text(n) == "true")
+        };
+        part_order.push((gid.to_string(), flag("isVisible", true), flag("isLocked", false)));
+        parts.insert(gid.to_string(), (name, parent, id));
     }
     let cx = Ctx { doc, forms_by_guid, param_of_uuid, parts };
+    // every folder of the palette, the empty ones too
+    let part_list: Vec<PartInfo> = part_order
+        .iter()
+        .filter_map(|(g, visible, locked)| {
+            let path = cx.part_path(Some(g.clone()));
+            let id = cx.parts.get(g).map(|p| p.2.clone()).unwrap_or_default();
+            (!path.is_empty()).then_some(PartInfo { path, id, visible: *visible, locked: *locked })
+        })
+        .collect();
 
     // model images: guid -> the layer element they read
     let mut image_layer: HashMap<String, usize> = HashMap::new();
@@ -515,7 +632,9 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                     quad: doc.bool_field(el, "isQuadTransform", true),
                 }
             } else {
-                DeformerKind::Rotation
+                DeformerKind::Rotation {
+                    base_angle: doc.float_field(el, "baseAngle").unwrap_or(0.0),
+                }
             };
             let name = doc.str_field(ctrl, "localName");
             let parts = cx.part_path(
@@ -524,6 +643,8 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                     .map(str::to_string),
             );
             deformers.push(Deformer {
+                visible: doc.bool_field(ctrl, "isVisible", true),
+                locked: doc.bool_field(ctrl, "isLocked", false),
                 uuid,
                 id,
                 name,
@@ -533,6 +654,7 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 bindings,
                 forms,
                 shapes,
+                limits: cx.weight_limits(ctrl),
             });
         }
     }
@@ -606,6 +728,8 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             decimals: doc.int_field(el, "decimalPlaces").unwrap_or(3) as i32,
             blend_shape: doc.field(el, "paramType").and_then(|t| doc.attr(t, "v"))
                 == Some("MORPH_TARGET"),
+            description: doc.str_field(el, "description"),
+            combined: doc.bool_field(el, "combined", false),
             folder,
             folder_rank,
         });
@@ -716,6 +840,8 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
         guid_key: Option<String>,
         guid_uuid: Option<String>,
         clip_keys: Vec<String>,
+        /// Each point's stable uid, which glue names its points by.
+        uids: Vec<i64>,
     }
     let mut raws: Vec<Raw> = Vec::new();
     for &el in doc.all("CArtMeshSource") {
@@ -843,6 +969,8 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
             mesh: Mesh {
                 id: mid,
                 name,
+                visible: doc.bool_field(ctrl, "isVisible", true),
+                locked: doc.bool_field(ctrl, "isLocked", false),
                 parts: cx.part_path(pg),
                 deformer: parent_uuid(draw_src),
                 rect,
@@ -853,12 +981,24 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
                 bindings,
                 forms,
                 shapes,
+                limits: cx.weight_limits(ctrl),
                 flags: mesh_flags,
                 blend,
             },
             guid_key: guid.and_then(|g| doc.attr(g, "xs.ref").map(str::to_string)),
             guid_uuid: guid.and_then(|g| doc.uuid_of(g)),
             clip_keys,
+            uids: doc
+                .field_raw(ctrl, "_extensions")
+                .into_iter()
+                .flat_map(|exts| doc.items(exts))
+                .filter(|&ext| {
+                    doc.node(ext).map(|n| n.tag.as_str()) == Some("CEditableMeshExtension")
+                })
+                .find_map(|ext| doc.field(ext, "editableMesh"))
+                .and_then(|em| doc.field(em, "pointUid"))
+                .map(|u| doc.ints(u))
+                .unwrap_or_default(),
         });
     }
     if raws.is_empty() {
@@ -925,6 +1065,60 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
     });
     let index: HashMap<String, usize> =
         raws.iter().enumerate().filter_map(|(i, r)| r.guid_key.clone().map(|k| (k, i))).collect();
+    // glue: its two meshes, and each pair of points by their uids
+    let by_uuid: HashMap<&str, usize> =
+        raws.iter().enumerate().filter_map(|(i, r)| Some((r.guid_uuid.as_deref()?, i))).collect();
+    let point_of: Vec<HashMap<i64, usize>> =
+        raws.iter().map(|r| r.uids.iter().enumerate().map(|(i, &u)| (u, i)).collect()).collect();
+    let mut glues = Vec::new();
+    for &el in doc.all("CGlueSource") {
+        if doc.attr(el, "xs.id").is_none() || doc.node(el).is_none_or(|n| n.children.is_empty()) {
+            continue;
+        }
+        let Some(aff) = doc.field_raw(el, "super") else { continue };
+        let Some(ctrl) = doc.field_raw(aff, "super") else { continue };
+        let name = doc.str_field(ctrl, "localName");
+        let id = doc
+            .field(aff, "id")
+            .and_then(|i| doc.attr(i, "idstr"))
+            .map(str::to_string)
+            .unwrap_or_else(|| name.clone());
+        let side = |field: &str| {
+            let u = doc.uuid_field(el, field)?;
+            by_uuid.get(u.as_str()).copied()
+        };
+        let (Some(a), Some(b)) = (side("targetArtMeshA_guid"), side("targetArtMeshB_guid")) else {
+            log::warn!("cmo3: glue {id} names a mesh that is not in the model; skipped");
+            continue;
+        };
+        let weights = doc.field(el, "weights").map(|w| doc.floats(w)).unwrap_or_default();
+        let uids = doc.field(el, "bindVertexUids").map(|u| doc.ints(u)).unwrap_or_default();
+        let (Some(pa), Some(pb)) = (point_of.get(a), point_of.get(b)) else { continue };
+        let mut out_w = Vec::new();
+        let mut out_p: Vec<u16> = Vec::new();
+        let (pairs, _) = uids.as_chunks::<2>();
+        let (pair_w, _) = weights.as_chunks::<2>();
+        for (&[ua, ub], &[wa, wb]) in pairs.iter().zip(pair_w) {
+            // a pair whose point is gone from its mesh holds nothing
+            let (Some(&ia), Some(&ib)) = (pa.get(&ua), pb.get(&ub)) else { continue };
+            let (Ok(ia), Ok(ib)) = (u16::try_from(ia), u16::try_from(ib)) else { continue };
+            out_w.extend([wa, wb]);
+            out_p.extend([ia, ib]);
+        }
+        // a glue with no pairs yet is still the artist's: it comes along
+        let parts = cx.part_path(
+            doc.field_raw(ctrl, "parentGuid")
+                .and_then(|g| doc.attr(g, "xs.ref"))
+                .map(str::to_string),
+        );
+        let (bindings, kfs) = cx.keyforms(ctrl, el);
+        let intensities = kfs
+            .into_iter()
+            .map(|(coords, form)| (coords, doc.float_field(form, "intensity").unwrap_or(1.0)))
+            .collect();
+        glues.push(Glue { id, a, b, bindings, intensities, weights: out_w, points: out_p, parts });
+    }
+
     let mut meshes = Vec::with_capacity(raws.len());
     for r in raws {
         let mut m = r.mesh;
@@ -945,5 +1139,5 @@ pub fn extract(caff: &Caff, doc: &Doc) -> Result<Extract, ImportError> {
     if canvas.0 == 0 || canvas.1 == 0 {
         return Err(err("canvas has no size"));
     }
-    Ok(Extract { canvas, meshes, deformers, params, physics_fps, physics })
+    Ok(Extract { canvas, meshes, deformers, params, physics_fps, physics, glues, parts: part_list })
 }

@@ -10,8 +10,8 @@
 // pixels per unit there; under a warp the 0..1 grid space is shared.
 
 use ayatsuri_format::model::{
-    Binding, BindingAxis, BlendShape, Deformer, DeformerKind, Model, Parameter, PhysicsGroup,
-    PhysicsInput, PhysicsOutput, PhysicsRange, PhysicsRig, RotationData, WarpData,
+    Binding, BindingAxis, BlendShape, Deformer, DeformerKind, Glue, Model, Parameter, PhysicsGroup,
+    PhysicsInput, PhysicsOutput, PhysicsRange, PhysicsRig, RotationData, WarpData, WeightLimit,
 };
 
 use super::extract::{self, Extract, Form};
@@ -49,6 +49,13 @@ pub struct Cmo3 {
     pub within: (usize, usize),
     /// The meshes that landed elsewhere, worst first: pixels off and id.
     pub off: Vec<(f32, String)>,
+    /// What the project says that the model has no place for.
+    pub keep: ayatsuri_format::CubismKeep,
+    /// The meshes, parts and deformers with the palette's eye off, as
+    /// indices into the model.
+    pub hidden: [Vec<u32>; 3],
+    /// Parameter pairs shown as one 2D pad: the indices of X and Y.
+    pub combined: Vec<(u32, u32)>,
 }
 
 /// A binding and where each keyform goes in Ayatsuri's order (the first
@@ -59,12 +66,19 @@ fn binding_of(
     params: &[String],
 ) -> Result<(Binding, Vec<usize>), String> {
     let mut axes = Vec::new();
+    let mut curves = Vec::new();
     for b in bindings {
         let p = params
             .iter()
             .position(|q| *q == b.param)
             .ok_or(format!("unknown parameter {}", b.param))?;
         axes.push(BindingAxis { parameter: p as u32, keys: b.keys.clone() });
+        // a curve needs three keys to bend through
+        if let Some(kind) = b.curve
+            && b.keys.len() >= 3
+        {
+            curves.push(ayatsuri_format::model::AxisCurve { parameter: p as u32, kind });
+        }
     }
     let lens: Vec<usize> = axes.iter().map(|a| a.keys.len().max(1)).collect();
     let slots = forms
@@ -79,7 +93,7 @@ fn binding_of(
             idx
         })
         .collect();
-    Ok((Binding { axes, curves: Vec::new() }, slots))
+    Ok((Binding { axes, curves }, slots))
 }
 
 /// An object's blend shapes from its shape keys: one per parameter, in the
@@ -88,6 +102,7 @@ fn binding_of(
 /// out, as is a parameter the model does not have.
 fn shapes_of(
     keys: &[(String, f32, Form)],
+    limits: &[(String, String, f32, f32)],
     param_ids: &[String],
     mut fill: impl FnMut(&mut BlendShape, &Form) -> Result<(), String>,
 ) -> Result<Vec<BlendShape>, String> {
@@ -120,6 +135,23 @@ fn shapes_of(
         }
         if shape.screen.iter().all(|&v| v == 0.0) {
             shape.screen.clear();
+        }
+        // weight limits: the file's flat graph points, one graph per
+        // limiting parameter, values rising
+        for (_, by, _, _) in limits.iter().filter(|l| l.0 == p) {
+            let Some(by_at) = param_ids.iter().position(|x| x == by) else { continue };
+            if shape.limits.iter().any(|l| l.parameter as usize == by_at) {
+                continue;
+            }
+            let mut pts: Vec<(f32, f32)> =
+                limits.iter().filter(|l| l.0 == p && &l.1 == by).map(|l| (l.2, l.3)).collect();
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            pts.dedup_by(|a, b| a.0 == b.0);
+            shape.limits.push(WeightLimit {
+                parameter: by_at as u32,
+                keys: pts.iter().map(|p| p.0).collect(),
+                weights: pts.iter().map(|p| p.1).collect(),
+            });
         }
         out.push(shape);
     }
@@ -203,7 +235,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
     let mut model: Model = imported.model;
     // the part a palette path names: the importer made one part per
     // distinct path, named by its last segment, parents first
-    let part_paths: Vec<Vec<String>> = (0..model.parts.len())
+    let mut part_paths: Vec<Vec<String>> = (0..model.parts.len())
         .map(|i| {
             let mut path = Vec::new();
             let mut at = Some(i);
@@ -214,6 +246,59 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
             path.reverse();
             path
         })
+        .collect();
+    // the folders no mesh sits in come along too, parents first, and every
+    // folder takes the project's ID
+    let mut folders: Vec<&super::extract::PartInfo> = ex.parts.iter().collect();
+    folders.sort_by_key(|f| f.path.len());
+    for super::extract::PartInfo { path, id, .. } in folders {
+        let at = match part_paths.iter().position(|p| p == path) {
+            Some(i) => i,
+            None => {
+                let parent = path
+                    .split_last()
+                    .and_then(|(_, up)| part_paths.iter().position(|p| p == up))
+                    .map(|i| i as u32);
+                model.parts.push(ayatsuri_format::model::Part {
+                    id: String::new(),
+                    parent_part: parent,
+                    visible: true,
+                    enabled: true,
+                    binding: Binding::default(),
+                    draw_orders: vec![500.0],
+                    offscreen: None,
+                    blend_shapes: Vec::new(),
+                });
+                part_paths.push(path.clone());
+                model.parts.len() - 1
+            }
+        };
+        if let Some(part) = model.parts.get_mut(at) {
+            part.id = id.clone();
+        }
+    }
+    // an ID the project left empty or gave twice is made up afresh
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..model.parts.len() {
+        let id = model.parts.get(i).map(|p| p.id.clone()).unwrap_or_default();
+        if id.is_empty() || !seen.insert(id) {
+            let mut n = i + 1;
+            let fresh = loop {
+                let c = format!("Part{n}");
+                if !model.parts.iter().any(|p| p.id == c) {
+                    break c;
+                }
+                n += 1;
+            };
+            seen.insert(fresh.clone());
+            if let Some(p) = model.parts.get_mut(i) {
+                p.id = fresh;
+            }
+        }
+    }
+    let part_names: Vec<String> = part_paths
+        .iter()
+        .map(|p| p.last().map(|k| super::extract::part_name(k).to_string()).unwrap_or_default())
         .collect();
     let part_index = |path: &[String]| -> Option<u32> {
         if path.is_empty() {
@@ -311,9 +396,9 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
                 kinds.push(Space::Warp);
                 DeformerKind::Warp(WarpData { rows, cols, quad, opacities, positions })
             }
-            extract::DeformerKind::Rotation => {
+            extract::DeformerKind::Rotation { base_angle } => {
                 let mut r = RotationData {
-                    base_angle: 0.0,
+                    base_angle,
                     opacities,
                     angles: vec![0.0; n],
                     origins_x: vec![0.0; n],
@@ -350,7 +435,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
         let blend_shapes = match &kind {
             DeformerKind::Warp(wd) => {
                 let per = ((wd.rows + 1) * (wd.cols + 1) * 2) as usize;
-                shapes_of(&d.shapes, &param_ids, |s, f| {
+                shapes_of(&d.shapes, &d.limits, &param_ids, |s, f| {
                     let pts = convert(space, &f.positions);
                     if pts.len() != per {
                         return Err(format!(
@@ -363,7 +448,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
                     Ok(())
                 })
             }
-            _ => shapes_of(&d.shapes, &param_ids, |s, f| {
+            _ => shapes_of(&d.shapes, &d.limits, &param_ids, |s, f| {
                 let (ox, oy) = to(space, f.origin[0], f.origin[1]);
                 s.angles.push(f.angle);
                 s.origins_x.push(ox);
@@ -461,7 +546,7 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
         am.draw_orders = draw_orders;
         let n_kf = am.opacities.len();
         (am.multiply, am.screen) = colors_of(&m.forms, &slots, n_kf);
-        am.blend_shapes = shapes_of(&m.shapes, &param_ids, |s, f| {
+        am.blend_shapes = shapes_of(&m.shapes, &m.limits, &param_ids, |s, f| {
             let pts = convert(space, &f.positions);
             if pts.len() != per {
                 return Err(format!("{}: a blend shape key has {} values", m.id, pts.len()));
@@ -484,6 +569,51 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
         if let Some(slot) = names.get_mut(k) {
             *slot = m.name.clone();
         }
+    }
+
+    // glue, on the meshes as the model orders them; a pair naming a point
+    // the mesh does not have is left out
+    for g in &ex.glues {
+        let (Some(ma), Some(mb)) = (ex.meshes.get(g.a), ex.meshes.get(g.b)) else { continue };
+        let (Some(a), Some(b)) = (index_of(&ma.id), index_of(&mb.id)) else { continue };
+        let count = |i: usize| model.art_meshes.get(i).map_or(0, |m| m.vertex_count);
+        let (na, nb) = (count(a), count(b));
+        let mut weights = Vec::new();
+        let mut indices = Vec::new();
+        let (pts, _) = g.points.as_chunks::<2>();
+        let (ws, _) = g.weights.as_chunks::<2>();
+        for (&[ia, ib], w) in pts.iter().zip(ws) {
+            if u32::from(ia) < na && u32::from(ib) < nb {
+                indices.extend([ia, ib]);
+                weights.extend(w);
+            }
+        }
+        // an unkeyed glue holds at full strength
+        let forms: Vec<Form> = Vec::new();
+        let (binding, _) = binding_of(&g.bindings, &forms, &param_ids).map_err(err)?;
+        let lens: Vec<usize> = binding.axes.iter().map(|x| x.keys.len().max(1)).collect();
+        let mut intensities = vec![1.0f32; lens.iter().product::<usize>().max(1)];
+        for (coords, v) in &g.intensities {
+            let mut at = 0;
+            let mut stride = 1;
+            for (i, c) in coords.iter().enumerate() {
+                at += c * stride;
+                stride *= lens.get(i).copied().unwrap_or(1);
+            }
+            if let Some(slot) = intensities.get_mut(at) {
+                *slot = *v;
+            }
+        }
+        model.glues.push(Glue {
+            id: g.id.clone(),
+            art_mesh_a: a as u32,
+            art_mesh_b: b as u32,
+            binding,
+            intensities,
+            weights,
+            indices,
+            blend_shapes: Vec::new(),
+        });
     }
 
     // draw order: Cubism sorts every mesh together, by draw order and then
@@ -570,11 +700,71 @@ pub fn build(ex: Extract, name: &str) -> Result<Cmo3, ImportError> {
         );
     }
 
+    fn at<'a>(id: &str, mut ids: impl Iterator<Item = &'a String>) -> Option<u32> {
+        ids.position(|i| i == id).map(|i| i as u32)
+    }
+    let mut keep = ayatsuri_format::CubismKeep::default();
+    let mut hidden: [Vec<u32>; 3] = Default::default();
+    for m in &ex.meshes {
+        if m.locked {
+            keep.locked_meshes.push(m.id.clone());
+        }
+        if !m.visible {
+            hidden[0].extend(at(&m.id, model.art_meshes.iter().map(|x| &x.id)));
+        }
+    }
+    for f in &ex.parts {
+        let Some(i) = part_paths.iter().position(|p| *p == f.path) else { continue };
+        if f.locked
+            && let Some(p) = model.parts.get(i)
+        {
+            keep.locked_parts.push(p.id.clone());
+        }
+        if !f.visible {
+            hidden[1].push(i as u32);
+        }
+    }
+    for g in &ex.glues {
+        if let Some(i) = part_paths.iter().position(|p| *p == g.parts)
+            && let Some(p) = model.parts.get(i)
+        {
+            keep.glue_parts.push((g.id.clone(), p.id.clone()));
+        }
+    }
+    for d in &ex.deformers {
+        if d.locked {
+            keep.locked_deformers.push(d.id.clone());
+        }
+        if !d.visible {
+            hidden[2].extend(at(&d.id, model.deformers.iter().map(|x| &x.id)));
+        }
+    }
+    for list in &mut hidden {
+        list.sort_unstable();
+    }
+    let mut combined = Vec::new();
+    for (i, p) in ex.params.iter().enumerate() {
+        if !p.description.is_empty() {
+            keep.param_notes.push((p.id.clone(), p.description.clone()));
+        }
+        // the pad's Y is the parameter after its X
+        if p.combined
+            && let Some(y) = ex.params.get(i + 1)
+            && let Some(xi) = at(&p.id, model.parameters.iter().map(|q| &q.id))
+            && let Some(yi) = at(&y.id, model.parameters.iter().map(|q| &q.id))
+        {
+            combined.push((xi, yi));
+        }
+    }
+
     Ok(Cmo3 {
+        keep,
+        hidden,
+        combined,
         imported: Imported {
             model,
             textures: imported.textures,
-            part_names: imported.part_names,
+            part_names,
             mesh_names: names,
             skipped: imported.skipped,
             scaled: imported.scaled,

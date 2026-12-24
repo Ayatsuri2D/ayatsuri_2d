@@ -11,13 +11,18 @@
 //! - a weighted mesh goes under the deepest deformer all its bones share
 //!   and gets mesh keyforms at every key of the bones below that one,
 //!   crossed with its own keys (exact there);
+//! - a mesh weighted down one chain of bones whose keys would multiply
+//!   past [`MESH_KEYFORMS`] goes under one new warp per bone instead, each
+//!   inside the one before and keyed on its own bone alone, so the
+//!   keyforms add up (close, and exact where a point follows one bone);
 //! - an IK chain's bones get their solved turns as keyforms over their own
 //!   keys and the keys that move the target and the constraint;
 //! - a bone switch's weighted meshes get keyforms at each set's number on
 //!   the switch parameter, with a pair of keys close either side of each
 //!   step between them, so the set changes there as the runtime's does.
 //!
-//! Every deformer keeps its index, so nothing that points at one moves.
+//! Every deformer keeps its index, so nothing that points at one moves;
+//! the warps of a chain come after them all.
 
 use ayatsuri_format::model::{
     AxisCurve, Binding, BlendShape, CurveKind, DeformerKind, Inherit, Model, WarpData, WeightLimit,
@@ -464,6 +469,332 @@ fn widen(
     Ok(straight)
 }
 
+/// The most keyforms a weighted mesh takes as its own. Its bones' keys
+/// multiply, three times over for every bone of a swinging chain; past
+/// this a mesh weighted down one chain goes under nested warps instead
+/// (see [`chain_warps`]), whose keyforms add up.
+const MESH_KEYFORMS: usize = 64;
+
+/// How many of a mesh's nearest points give a grid point its weight.
+const NEAREST: usize = 4;
+
+/// Cells along a chain's nest of warps for every bone of it, and the most
+/// along it. A point's share of a bone changes over a short way near the
+/// joint and the grid carries it straight between its points, so a coarse
+/// one lets points far down the chain drift.
+const GRID_PER_BONE: usize = 6;
+const GRID_MOST: usize = 40;
+
+/// How many cells from the mesh at rest a grid point is clear of it.
+const FAR_CELLS: f32 = 2.0;
+
+/// Bake a mesh weighted down one chain of bones as warps, one per bone,
+/// each inside the one before and keyed on its own bone's keys alone, with
+/// the mesh inside the last: the keyforms add where the mesh's own would
+/// multiply. A bone's warp moves each grid point by the bone's turn in its
+/// parent, as far as the mesh nearby is weighted to that bone and the
+/// bones below it. Exact where a point follows one bone whole; a blend of
+/// two bones is carried by the grid, so it comes close and not exact.
+///
+/// `parent` is what the nest goes under and `chain` the bones below it,
+/// outermost first. False when the mesh or its bones hold something the
+/// nest cannot carry, and nothing was changed.
+#[allow(clippy::too_many_arguments)]
+fn chain_warps(
+    model: &Model,
+    out: &mut Model,
+    orig: &mut Puppet,
+    defaults: &[f32],
+    mi: usize,
+    parent: Option<usize>,
+    chain: &[u32],
+    report: &mut BakeReport,
+) -> Result<bool, BakeError> {
+    let Some(m) = model.art_meshes.get(mi) else { return Ok(false) };
+    let Some(skin) = &m.skin else { return Ok(false) };
+    if chain.is_empty() || !m.binding.axes.is_empty() || !m.blend_shapes.is_empty() {
+        return Ok(false);
+    }
+    // the nest sits in a space a turn and a move reach: the canvas, or a
+    // rotation deformer's (a bone baked to one included)
+    if parent.is_some_and(|p| {
+        model.deformers.get(p).is_none_or(|d| matches!(d.kind, DeformerKind::Warp(_)))
+    }) {
+        return Ok(false);
+    }
+    set_pose(orig, defaults, &[]);
+    let identity = Affine::default();
+    let map_of = |p: &Puppet, d: Option<usize>| match d {
+        Some(d) => rotation_map(p, d),
+        None => Some(identity),
+    };
+    let Some(to_canvas) = map_of(orig, parent) else { return Ok(false) };
+    let Some(to_parent) = to_canvas.inverse() else { return Ok(false) };
+    let mut rest = Vec::with_capacity(chain.len());
+    for &b in chain {
+        let Some(inv) = rotation_map(orig, b as usize).and_then(|a| a.inverse()) else {
+            return Ok(false);
+        };
+        rest.push(inv);
+    }
+    let len = (m.vertex_count as usize).saturating_mul(2);
+    let local = |p: &Puppet| -> Vec<f32> {
+        let world = mesh_world(p, mi).unwrap_or_else(|| vec![0.0; len]);
+        let (pairs, _) = world.as_chunks::<2>();
+        pairs
+            .iter()
+            .flat_map(|q| {
+                let (x, y) = into_parent(p, &[], parent, (q[0], q[1]));
+                [x, y]
+            })
+            .collect()
+    };
+    let at_rest = local(orig);
+
+    // the mesh as each bone's keys swing it alone, and as all the bones
+    // below one swing it together to either end: where points come to a
+    // bone's warp from, after the warps inside it have moved them
+    let count = chain.len();
+    let ends_of = |b: u32| -> Vec<(u32, f32, f32)> {
+        axes_of(model, b as usize)
+            .iter()
+            .filter_map(|(p, keys, _)| Some((*p, *keys.first()?, *keys.last()?)))
+            .collect()
+    };
+    let mut swung: Vec<(usize, Vec<f32>)> = Vec::new();
+    for (k, &b) in chain.iter().enumerate() {
+        for (p, keys, _) in axes_of(model, b as usize) {
+            for &key in &keys {
+                set_pose(orig, defaults, &[(p, key)]);
+                swung.push((k, local(orig)));
+            }
+        }
+    }
+    // `together[k]`: the bones below `k` at their low ends, then their high
+    let mut together: Vec<[Vec<f32>; 2]> = Vec::with_capacity(count);
+    for k in 0..count {
+        let above: Vec<u32> = chain
+            .get(..=k)
+            .unwrap_or(&[])
+            .iter()
+            .flat_map(|&b| ends_of(b).into_iter().map(|e| e.0))
+            .collect();
+        let mut poses: [Vec<(u32, f32)>; 2] = [Vec::new(), Vec::new()];
+        for &b in chain.get(k + 1..).unwrap_or(&[]) {
+            for (p, lo, hi) in ends_of(b) {
+                // a parameter the bone itself turns on is not below it
+                if above.contains(&p) || poses[0].iter().any(|e| e.0 == p) {
+                    continue;
+                }
+                poses[0].push((p, lo));
+                poses[1].push((p, hi));
+            }
+        }
+        let mut both = [Vec::new(), Vec::new()];
+        for (slot, pose) in both.iter_mut().zip(&poses) {
+            set_pose(orig, defaults, pose);
+            *slot = local(orig);
+        }
+        together.push(both);
+    }
+    // the box the warps share: everywhere the mesh was just seen, and with
+    // every bone at either end
+    let mut reach = at_rest.clone();
+    for (_, pts) in &swung {
+        reach.extend_from_slice(pts);
+    }
+    for both in &together {
+        reach.extend_from_slice(&both[0]);
+        reach.extend_from_slice(&both[1]);
+    }
+    let mut all: [Vec<(u32, f32)>; 2] = [Vec::new(), Vec::new()];
+    for &b in chain {
+        for (p, lo, hi) in ends_of(b) {
+            if !all[0].iter().any(|e| e.0 == p) {
+                all[0].push((p, lo));
+                all[1].push((p, hi));
+            }
+        }
+    }
+    for pose in &all {
+        set_pose(orig, defaults, pose);
+        reach.extend(local(orig));
+    }
+    let dom = Domain::around(&reach, 1.0);
+    if !(dom.w.is_finite() && dom.h.is_finite() && dom.w > 0.0 && dom.h > 0.0) {
+        return Ok(false);
+    }
+
+    // how far each point follows bone `k` and the bones below it
+    let verts = m.vertex_count as usize;
+    let mut follows = vec![0.0f32; verts * count];
+    for (v, span) in skin.offsets.windows(2).enumerate() {
+        let &[a, b] = span else { continue };
+        let (bones, weights) = (
+            skin.bones.get(a as usize..b as usize).unwrap_or(&[]),
+            skin.weights.get(a as usize..b as usize).unwrap_or(&[]),
+        );
+        for (bone, w) in bones.iter().zip(weights) {
+            // a bone above the chain is the parent, or moves it: the point
+            // follows that whole already
+            let Some(at) = chain.iter().position(|c| c == bone) else { continue };
+            for k in 0..=at {
+                if let Some(slot) = follows.get_mut(v * count + k) {
+                    *slot += w;
+                }
+            }
+        }
+    }
+
+    // a grid finer along the chain, and each grid point's weight from the
+    // mesh points nearest it
+    let (long, short) = if dom.w >= dom.h { (dom.w, dom.h) } else { (dom.h, dom.w) };
+    let along = (GRID_PER_BONE * count).clamp(12, GRID_MOST);
+    let across = ((along as f32 * short / long).ceil() as usize).clamp(3, along);
+    let (cols, rows) = if dom.w >= dom.h { (along, across) } else { (across, along) };
+    let grid: Vec<(f32, f32)> = (0..=rows)
+        .flat_map(|r| (0..=cols).map(move |c| (c as f32 / cols as f32, r as f32 / rows as f32)))
+        .map(|(u, v)| dom.out_of_unit(u, v))
+        .collect();
+    // a mesh point right at a grid point gives its weight whole
+    let floor = (dom.w * dom.w + dom.h * dom.h) * 1e-12;
+    // each grid point's share of bone `k`: from the mesh points nearest it
+    // at rest; one well clear of the mesh at rest, from the points nearest
+    // it as the bones below `k` leave them, since that is what comes there
+    let cell = (dom.w / cols as f32).max(dom.h / rows as f32);
+    let clear = (cell * FAR_CELLS).powi(2);
+    let nearest = |sets: &[&[f32]], g: (f32, f32), k: usize| -> Vec<(f32, f32)> {
+        let mut near: Vec<(f32, f32)> = Vec::with_capacity(NEAREST + 1);
+        for pts in sets {
+            let (pairs, _) = pts.as_chunks::<2>();
+            for (v, q) in pairs.iter().enumerate() {
+                let d = (q[0] - g.0).powi(2) + (q[1] - g.1).powi(2);
+                if near.len() == NEAREST && near.last().is_some_and(|n| n.0 <= d) {
+                    continue;
+                }
+                let at = near.partition_point(|n| n.0 <= d);
+                near.insert(at, (d, follows.get(v * count + k).copied().unwrap_or(0.0)));
+                near.truncate(NEAREST);
+            }
+        }
+        near
+    };
+    let shares = |k: usize| -> Vec<f32> {
+        let mut seen: Vec<&[f32]> = vec![&at_rest];
+        seen.extend(swung.iter().filter(|(b, _)| *b > k).map(|(_, pts)| pts.as_slice()));
+        if let Some(both) = together.get(k) {
+            seen.extend(both.iter().map(Vec::as_slice));
+        }
+        grid.iter()
+            .map(|&g| {
+                let mut near = nearest(&[&at_rest], g, k);
+                if near.first().is_none_or(|n| n.0 > clear) {
+                    near = nearest(&seen, g, k);
+                }
+                let (mut sum, mut total) = (0.0, 0.0);
+                for (d, s) in near {
+                    let w = 1.0 / (d + floor);
+                    sum += w * s;
+                    total += w;
+                }
+                if total > 0.0 { sum / total } else { 0.0 }
+            })
+            .collect()
+    };
+
+    let mut inner: Option<usize> = None;
+    let mut made = 0;
+    for (k, &b) in chain.iter().enumerate() {
+        let Some(bone) = model.deformers.get(b as usize) else { continue };
+        let want = axes_of(model, b as usize);
+        if want.is_empty() {
+            continue;
+        }
+        let mut id = format!("{}_{}", m.id, bone.id);
+        let mut n = 2;
+        while out.deformers.iter().any(|d| d.id == id) {
+            id = format!("{}_{}_{n}", m.id, bone.id);
+            n += 1;
+        }
+        // in the space of what holds it: the warp before, or the parent
+        let place = |p: (f32, f32)| if inner.is_some() { dom.to_unit(p.0, p.1) } else { p };
+        let flat: Vec<f32> = grid
+            .iter()
+            .flat_map(|g| {
+                let (x, y) = place(*g);
+                [x, y]
+            })
+            .collect();
+        let share = shares(k);
+        let wi = out.deformers.len();
+        out.deformers.push(ayatsuri_format::model::Deformer {
+            id: id.clone(),
+            parent_part: bone.parent_part,
+            parent_deformer: inner.or(parent).map(|p| p as u32),
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            kind: DeformerKind::Warp(WarpData {
+                rows: rows as u32,
+                cols: cols as u32,
+                quad: true,
+                opacities: vec![1.0],
+                positions: flat,
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+        if widen(model, out, Target::Deformer(wi), &id, &want, true, SAMPLING)? {
+            report.notes.push(format!("{id}: too many keys for the curve on some axes"));
+        }
+        let (binding, keyforms) = match out.deformers.get(wi) {
+            Some(d) => (d.binding.clone(), d.binding.keyform_count()),
+            None => continue,
+        };
+        let above = if k == 0 { parent } else { chain.get(k - 1).map(|&a| a as usize) };
+        let above_rest =
+            if k == 0 { to_parent } else { rest.get(k - 1).copied().unwrap_or(identity) };
+        let own_rest = rest.get(k).copied().unwrap_or(identity);
+        let mut positions = Vec::with_capacity(keyforms * grid.len() * 2);
+        for kf in 0..keyforms {
+            set_pose(orig, defaults, &key_pose(&binding, kf));
+            // the bone's move from rest, with what is above it taken out
+            let moved = rotation_map(orig, b as usize).unwrap_or_default().after(&own_rest);
+            let carried = map_of(orig, above).unwrap_or_default().after(&above_rest);
+            let turn = match carried.inverse() {
+                Some(inv) => to_parent.after(&inv.after(&moved.after(&to_canvas))),
+                None => identity,
+            };
+            for (g, &s) in grid.iter().zip(&share) {
+                let t = turn.apply(g.0, g.1);
+                let (x, y) = place((g.0 + (t.0 - g.0) * s, g.1 + (t.1 - g.1) * s));
+                positions.extend_from_slice(&[x, y]);
+            }
+        }
+        if let Some(DeformerKind::Warp(w)) = out.deformers.get_mut(wi).map(|d| &mut d.kind) {
+            w.opacities = vec![1.0; keyforms];
+            w.positions = positions;
+        }
+        inner = Some(wi);
+        made += 1;
+    }
+    set_pose(orig, defaults, &[]);
+    if let Some(om) = out.art_meshes.get_mut(mi) {
+        om.positions = at_rest;
+        if inner.is_some() {
+            dom.map_pairs(&mut om.positions);
+        }
+        om.parent_deformer = inner.or(parent).map(|p| p as u32);
+    }
+    report.meshes += 1;
+    report.notes.push(format!(
+        "{}: weighted down a chain of {count} bones, baked to {made} warps one inside the other",
+        m.id
+    ));
+    Ok(true)
+}
+
 /// A bone a rotation deformer can stand in for: no shear and its y axis
 /// scaled as its x axis, in every keyform.
 fn plain_keyforms(b: &ayatsuri_format::model::BoneData) -> bool {
@@ -808,6 +1139,27 @@ pub fn bake_bones(model: &Model) -> Result<(Model, BakeReport), BakeError> {
                 merge(&mut want, &vec![(p, keys, false)], false);
                 merge(&mut touched, &vec![(p, at_sets, false)], false);
             }
+        }
+        // down one chain with more keys than a mesh should carry: warps
+        let own_keyforms = want.iter().fold(1usize, |acc, a| acc.saturating_mul(a.1.len().max(1)));
+        let tails: Vec<&[u32]> = paths.iter().map(|p| p.get(below..).unwrap_or(&[])).collect();
+        let longest = tails.iter().copied().max_by_key(|t| t.len()).unwrap_or(&[]);
+        let plain_chain = tails.iter().all(|t| longest.starts_with(t))
+            && orig.skinning.mesh_switches.get(mi).is_none_or(Vec::is_empty)
+            && longest.iter().all(|&b| {
+                let b = b as usize;
+                !warp.get(b).copied().unwrap_or(true)
+                    && !plans.iter().any(|p| p.holds(b))
+                    && model.deformers.get(b).is_some_and(|d| {
+                        d.kind.is_bone() && d.blend_shapes.is_empty() && !reflects(d)
+                    })
+            })
+            && parent.is_none_or(|p| !warp.get(p).copied().unwrap_or(true));
+        if own_keyforms > MESH_KEYFORMS
+            && plain_chain
+            && chain_warps(model, &mut out, &mut orig, &defaults, mi, parent, longest, &mut report)?
+        {
+            continue;
         }
         let target = Target::ArtMesh(mi);
         if widen(model, &mut out, target, &m.id, &want, false, SAMPLING)? {
@@ -1280,6 +1632,92 @@ mod tests {
 
     fn skin(per_vertex: &[&[(u32, f32)]]) -> Skin {
         Skin::from_pairs(per_vertex.iter().copied())
+    }
+
+    /// Six bones end to end up the y axis, each on a parameter of its
+    /// own, and a strip of points beside them weighted to the bone they
+    /// lie along, blending into the next over a short way at each joint.
+    fn tail() -> Model {
+        let bones: Vec<Deformer> = (0..6u32)
+            .map(|i| {
+                let mut b = bone(
+                    i.checked_sub(1),
+                    i,
+                    &[-1.0, 0.0, 1.0],
+                    (0.0, if i == 0 { 0.0 } else { 1.0 }),
+                    20.0,
+                );
+                b.id = format!("Tail{i}");
+                b
+            })
+            .collect();
+        let (mut positions, mut weights) = (Vec::new(), Vec::new());
+        for step in 0..=48 {
+            let y = step as f32 * 0.125;
+            let along = (y.floor() as u32).min(5);
+            // within a quarter of a joint, the two bones share the point
+            let near = y.round();
+            let pairs: Vec<(u32, f32)> = if (1.0..=5.0).contains(&near) && (y - near).abs() < 0.25 {
+                let t = (y - (near - 0.25)) / 0.5;
+                vec![(near as u32 - 1, 1.0 - t), (near as u32, t)]
+            } else {
+                vec![(along, 1.0)]
+            };
+            for x in [-0.3, 0.3] {
+                positions.extend_from_slice(&[x, y]);
+                weights.push(pairs.clone());
+            }
+        }
+        let per: Vec<&[(u32, f32)]> = weights.iter().map(Vec::as_slice).collect();
+        let mut m = model(bones, vec![mesh(None, positions, Some(skin(&per)))]);
+        m.parameters = (0..6).map(|i| param(&format!("P{i}"))).collect();
+        m
+    }
+
+    #[test]
+    fn a_mesh_down_a_long_chain_goes_under_nested_warps() {
+        let m = tail();
+        let (out, report) = bake_bones(&m).unwrap();
+        eprintln!("tail: {} / {} ({:?})", report.at_keys, report.between_keys, report.notes);
+        assert!(out.deformers.iter().all(|d| !d.kind.is_bone()));
+        // the six bones keep their slots; a warp for each of the five
+        // below the one every point shares comes after them
+        assert_eq!(out.deformers.len(), 11);
+        let mesh = &out.art_meshes[0];
+        assert!(mesh.binding.axes.is_empty() && mesh.skin.is_none());
+        assert_eq!(mesh.positions.len(), m.art_meshes[0].positions.len());
+        let mut at = mesh.parent_deformer;
+        for bone in (1..6u32).rev() {
+            let d = &out.deformers[at.unwrap() as usize];
+            assert!(matches!(d.kind, DeformerKind::Warp(_)), "{}", d.id);
+            // keyed on its own bone's parameter and nothing else
+            let params: Vec<u32> = d.binding.axes.iter().map(|a| a.parameter).collect();
+            assert_eq!(params, vec![bone], "{}", d.id);
+            at = d.parent_deformer;
+        }
+        assert_eq!(at, Some(0));
+        // keyforms add up where the mesh's own would be 3^5
+        let keyforms: usize = out.deformers.iter().map(|d| d.binding.keyform_count()).sum();
+        assert!(keyforms < 64, "{keyforms}");
+        // the strip is 6 long: within a hundredth of it at the keys
+        assert!(report.at_keys < 0.06, "{}", report.at_keys);
+        assert!(report.between_keys < 0.06, "{}", report.between_keys);
+    }
+
+    #[test]
+    fn a_short_chain_still_takes_exact_mesh_keyforms() {
+        let mut m = tail();
+        // three bones below the shared one: 27 keyforms, kept on the mesh
+        m.deformers.truncate(4);
+        let sk = m.art_meshes[0].skin.as_mut().unwrap();
+        for b in &mut sk.bones {
+            *b = (*b).min(3);
+        }
+        m.parameters.truncate(4);
+        let (out, report) = bake_bones(&m).unwrap();
+        assert_eq!(out.deformers.len(), 4);
+        assert_eq!(out.art_meshes[0].binding.axes.len(), 3);
+        assert!(report.at_keys < 1e-4, "{}", report.at_keys);
     }
 
     #[test]

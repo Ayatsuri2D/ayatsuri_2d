@@ -1063,6 +1063,101 @@ impl EditorUi {
                     super::set_notice(&mut self.notice, super::bones::ik_message(e));
                 }
             }
+            // a chain swings as one pendulum: a parameter per bone that
+            // turns it, and a physics group that writes them
+            if ui
+                .add_enabled(own_target, egui::Button::new(crate::i18n::tr("Add physics")))
+                .on_hover_text(crate::i18n::tr(
+                    "Makes the picked chain swing: each bone gets a parameter that turns it by up to 30 degrees either way, and a new physics group gets one pendulum stage per bone. Tune it on the Physics page.",
+                ))
+                .on_disabled_hover_text(crate::i18n::tr(
+                    "Pick the bones of one chain, each the child of another of them.",
+                ))
+                .clicked()
+            {
+                let names: Vec<(usize, String)> =
+                    picked.iter().map(|&b| (b, s.deformer_name(b))).collect();
+                let mut made = None;
+                let mut failed = None;
+                let up_down = self.tool_opts.bones.physics_y;
+                let mut root = String::new();
+                if s.edit(|m| {
+                    // the chain's root names the group
+                    let top = ayatsuri_core::bone_edit::top_bones(m, &picked);
+                    let name = top
+                        .first()
+                        .and_then(|t| names.iter().find(|(b, _)| b == t))
+                        .map(|(_, n)| n.clone())
+                        .unwrap_or_default();
+                    root.clone_from(&name);
+                    match ayatsuri_core::bone_edit::add_chain_physics(
+                        m, &picked, 30.0, &name, up_down,
+                    ) {
+                        Ok(r) => {
+                            // a parameter is named after the bone it turns
+                            let labels: Vec<String> = r
+                                .params
+                                .iter()
+                                .map(|&p| {
+                                    m.deformers
+                                        .iter()
+                                        .position(|d| {
+                                            d.binding.axes.iter().any(|a| a.parameter as usize == p)
+                                        })
+                                        .and_then(|b| names.iter().find(|(x, _)| *x == b))
+                                        .map(|(_, n)| format!("{n} sway"))
+                                        .unwrap_or_default()
+                                })
+                                .collect();
+                            made = Some((r, labels));
+                            true
+                        }
+                        Err(e) => {
+                            failed = Some(e);
+                            false
+                        }
+                    }
+                }) && let Some((r, labels)) = made
+                {
+                    let mut named: Vec<(usize, String)> =
+                        r.params.iter().copied().zip(labels).collect();
+                    if let Some(v) = &r.vertical {
+                        named.push((v.curl, format!("{root} curl")));
+                        named.push((v.bounce, format!("{root} bounce")));
+                    }
+                    for (p, label) in named {
+                        if s.param_names.len() <= p {
+                            s.param_names.resize(p + 1, String::new());
+                        }
+                        if let Some(slot) = s.param_names.get_mut(p)
+                            && !label.is_empty()
+                        {
+                            *slot = label;
+                        }
+                    }
+                    log::info!(
+                        "physics group {} on bones {picked:?}: {} parameter(s), {} input(s)",
+                        r.group,
+                        r.params.len(),
+                        r.inputs
+                    );
+                    if r.inputs == 0 || r.vertical.as_ref().is_some_and(|v| v.inputs == 0) {
+                        super::set_notice(
+                            &mut self.notice,
+                            crate::i18n::tr(
+                                "The chain has physics, but this model lacks a head or body angle parameter to move one of its groups. Add an input on the Physics page.",
+                            ),
+                        );
+                    }
+                }
+                if let Some(e) = failed {
+                    super::set_notice(&mut self.notice, super::bones::chain_physics_message(e));
+                }
+            }
+            ui.checkbox(&mut self.tool_opts.bones.physics_y, crate::i18n::tr("Up and down too"))
+                .on_hover_text(crate::i18n::tr(
+                    "Add physics also makes a second group for the head going up and down, with two parameters for the whole chain: one curls it and one stretches and squashes it.",
+                ));
         });
         section(
             ui,

@@ -277,10 +277,17 @@ pub fn has_curves(model: &Model) -> bool {
 /// from the curve, so linear blending between them follows it. For moc3
 /// and cmo3 export; the curves themselves are dropped.
 pub fn bake_curves(model: &mut Model) {
+    bake_curves_on(model, |_| true);
+}
+
+/// `bake_curves` for the objects `which` picks; the others keep their
+/// curves. A Cubism project stores a curve as a setting where it can.
+pub fn bake_curves_on(model: &mut Model, which: impl Fn(Target) -> bool) {
     let targets: Vec<Target> = (0..model.parts.len())
         .map(Target::Part)
         .chain((0..model.deformers.len()).map(Target::Deformer))
         .chain((0..model.art_meshes.len()).map(Target::ArtMesh))
+        .filter(|&t| which(t))
         .collect();
     for t in targets {
         with_object(model, t, |binding, mut channels| {
@@ -3696,6 +3703,40 @@ pub fn culled_meshes(model: &Model) -> Vec<usize> {
         .collect()
 }
 
+/// The single-sided meshes Cubism Editor would draw with holes, or not at
+/// all: it culls by the way a triangle turns on the canvas, so a mirrored
+/// mesh vanishes and a mesh with a few folded triangles loses those. This
+/// editor draws both sides.
+pub fn part_culled_meshes(model: &Model) -> Vec<usize> {
+    fn turn(pts: &[f32], [a, b, c]: [u16; 3]) -> f32 {
+        let pt = |i: u16| {
+            let i = i as usize * 2;
+            (pts.get(i).copied().unwrap_or(0.0), pts.get(i + 1).copied().unwrap_or(0.0))
+        };
+        let (a, b, c) = (pt(a), pt(b), pt(c));
+        (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+    }
+    let single = |m: &ayatsuri_format::model::ArtMesh| {
+        m.flags & ayatsuri_format::model::flags::DOUBLE_SIDED == 0
+    };
+    if !model.art_meshes.iter().any(single) {
+        return Vec::new();
+    }
+    let p = rest_puppet(model);
+    model
+        .art_meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| single(m))
+        .filter(|&(i, m)| {
+            let Some(d) = p.mesh_drawn_positions(i) else { return false };
+            // a front face turns anticlockwise in model units (y up)
+            m.indices.as_chunks::<3>().0.iter().any(|&t| turn(&d, t) < 0.0)
+        })
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// Flip a warp's grid across its own centre (the middle of its grid on
 /// `keyform`), every keyform, while everything it holds stays where it is
 /// on screen (Ctrl, as Ctrl+drag): what it holds is carried back through
@@ -6450,6 +6491,14 @@ mod tests {
             *x = -*x;
         }
         assert_eq!(culled_meshes(&old), vec![0]);
+        assert_eq!(part_culled_meshes(&old), vec![0]);
+        assert!(part_culled_meshes(&m).is_empty());
+        // one triangle wound the other way is a hole in Cubism Editor,
+        // though the mesh as a whole is not mirrored
+        let mut torn = m.clone();
+        torn.art_meshes[0].indices.swap(0, 1);
+        assert!(culled_meshes(&torn).is_empty(), "wound like its art, both the other way");
+        assert_eq!(part_culled_meshes(&torn), vec![0]);
         // a flip of the mesh, or of a deformer holding it, makes it double-sided
         let mut a = m.clone();
         assert!(flip_object(&mut a, Target::ArtMesh(0), true));

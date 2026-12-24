@@ -16,7 +16,8 @@ use std::collections::HashMap;
 use ayatsuri_core::blendshape::Channel;
 use ayatsuri_core::edit::Target;
 use ayatsuri_format::model::{
-    AlphaBlend, Blend, BlendShape, BoneData, ColorBlend, DeformerKind, Model, PhysicsIo, flags,
+    AlphaBlend, AxisCurve, Binding, Blend, BlendShape, BoneData, ColorBlend, CurveKind,
+    DeformerKind, Model, PhysicsIo, flags,
 };
 
 use super::caffw;
@@ -42,11 +43,37 @@ pub struct Cmo3Export<'a> {
     pub deformer_names: &'a [String],
     /// Parameter folders in palette order: name and member indices.
     pub param_groups: &'a [(String, Vec<u32>)],
+    /// What the editor knows beside the model.
+    pub editing: Cmo3Editing<'a>,
+}
+
+/// Editor state a project has a place for and the model has not. All of
+/// it is optional: left out, everything is shown, unlocked and plain.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Cmo3Editing<'a> {
+    /// What a project the model came from said, by ID.
+    pub keep: Option<&'a ayatsuri_format::CubismKeep>,
+    /// The meshes, parts and deformers with the eye off, by index.
+    pub hidden_meshes: &'a [u32],
+    pub hidden_parts: &'a [u32],
+    pub hidden_deformers: &'a [u32],
+    /// Parameter pairs shown as one 2D pad: the indices of X and Y.
+    pub combined: &'a [(u32, u32)],
+}
+
+/// Whether `list` names the object at `i`: by the ID it is written with,
+/// or by the one it had before the export renamed it.
+fn named(list: Option<&Vec<String>>, now: &str, before: Option<&String>) -> bool {
+    list.is_some_and(|l| l.iter().any(|id| id == now || Some(id) == before))
 }
 
 const HEAD: &str = include_str!("head.xml");
 const NOTE_NONE: &str = "(no debug info)";
 const TIME_MS: i64 = 1_767_268_800_000;
+/// The guid of the root deformer, the same in every Cubism project. Any
+/// other value and Cubism Editor reports "Invalid target deformer guid :
+/// ROOT" as the project loads.
+const ROOT_DEFORMER_UUID: &str = "71fae776-e218-4aee-873e-78e8ac0cb48a";
 const ZERO_UUID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Deterministic uuids, so the same model writes the same project.
@@ -170,6 +197,79 @@ fn det3(m: &[[f64; 3]; 3]) -> f64 {
     g(0, 0) * (g(1, 1) * g(2, 2) - g(1, 2) * g(2, 1))
         - g(0, 1) * (g(1, 0) * g(2, 2) - g(1, 2) * g(2, 0))
         + g(0, 2) * (g(1, 0) * g(2, 1) - g(1, 1) * g(2, 0))
+}
+
+/// The mesh laid flat on its art: each vertex where its texel lands on the
+/// canvas under the affine fitted to the resting shape `px`. A default
+/// pose that bends the mesh (a rig brought in from a .moc3, a default key
+/// that was edited) is no affine of the art, and points taken from it
+/// would read the art from the wrong pixels.
+fn on_art(tex: Option<&image::RgbaImage>, uvs: &[f32], px: &[f32], canvas: (u32, u32)) -> Vec<f32> {
+    let Some(tex) = tex else { return px.to_vec() };
+    let (tw, th) = (tex.width() as f32, tex.height() as f32);
+    let uvpx: Vec<f32> =
+        uvs.as_chunks::<2>().0.iter().flat_map(|p| [p[0] * tw, p[1] * th]).collect();
+    if uvpx.len() != px.len() {
+        return px.to_vec();
+    }
+    let mut a = fit_affine(&uvpx, px);
+    // art that is all but pixel for pixel on the canvas stays so: a whole
+    // pixel move copies it as it is, where the fit's slight scale or turn
+    // (the default pose showing through) would blur it for nothing
+    let near = |v: f64, to: f64| (v - to).abs() < 0.08;
+    let n = (uvpx.len() / 2).max(1) as f64;
+    if near(a[0], 1.0) && near(a[4], 1.0) && near(a[1], 0.0) && near(a[3], 0.0) {
+        let mean = |at: usize| {
+            uvpx.iter()
+                .zip(px)
+                .skip(at)
+                .step_by(2)
+                .map(|(u, p)| f64::from(*p) - f64::from(*u))
+                .sum::<f64>()
+                / n
+        };
+        a = [1.0, 0.0, mean(0).round(), 0.0, 1.0, mean(1).round()];
+    }
+    let place = |a: &[f64; 6]| -> Vec<f32> {
+        uvpx.as_chunks::<2>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                let (u, v) = (f64::from(p[0]), f64::from(p[1]));
+                [(a[0] * u + a[1] * v + a[2]) as f32, (a[3] * u + a[4] * v + a[5]) as f32]
+            })
+            .collect()
+    };
+    let out = place(&a);
+    // a mesh resting wholly off the canvas would lose its art to the
+    // canvas edge: its art goes just inside instead, a whole pixel move,
+    // and the forms still put the mesh where it rests
+    let span = |at: usize| {
+        out.iter()
+            .skip(at)
+            .step_by(2)
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)))
+    };
+    let ((lo_x, hi_x), (lo_y, hi_y)) = (span(0), span(1));
+    let (cw, ch) = (canvas.0 as f32, canvas.1 as f32);
+    let outside = hi_x <= 0.0 || hi_y <= 0.0 || lo_x >= cw || lo_y >= ch;
+    let finite = [lo_x, hi_x, lo_y, hi_y].iter().all(|v| v.is_finite());
+    if !(outside && finite && hi_x - lo_x + 2.0 <= cw && hi_y - lo_y + 2.0 <= ch) {
+        return out;
+    }
+    // the least move that brings the span, and a pixel of margin, inside
+    let shift = |lo: f32, hi: f32, size: f32| -> f64 {
+        if lo < 1.0 {
+            f64::from((1.0 - lo).ceil())
+        } else if hi > size - 1.0 {
+            -f64::from((hi - (size - 1.0)).ceil())
+        } else {
+            0.0
+        }
+    };
+    a[2] += shift(lo_x, hi_x, cw);
+    a[5] += shift(lo_y, hi_y, ch);
+    place(&a)
 }
 
 /// The mesh's art at canvas resolution: every pixel of its bounding box
@@ -362,15 +462,32 @@ fn shape_value(
 
 /// Every key of `shapes` with a fresh form guid for it: (shape, key index,
 /// parameter guid, key value, form guid). A shape on a parameter the
-/// export has no guid for is left out.
+/// export has no guid for is left out. The shapes' weight limits go into
+/// the constraint set beside `morphs`, one record per graph point.
 fn shape_keys<'s>(
     w: &mut W,
+    morphs: usize,
     shapes: &'s [BlendShape],
     param_guids: &[usize],
 ) -> Vec<(&'s BlendShape, usize, usize, f32, usize)> {
     let mut out = Vec::new();
     for shape in shapes {
         let Some(&pg) = param_guids.get(shape.parameter as usize) else { continue };
+        for limit in &shape.limits {
+            let (Some(&cons), Some(&by)) =
+                (w.limits_of.get(&morphs), param_guids.get(limit.parameter as usize))
+            else {
+                continue;
+            };
+            for (&value, &weight) in limit.keys.iter().zip(&limit.weights) {
+                let c = w.t.obj("MorphTargetBlendWeightConstraint");
+                w.t.set(c, "morphTargetParameterGuid", pg);
+                w.t.set(c, "constraintParameterGuid", by);
+                w.t.f(c, "constraintParameterValue", value);
+                w.t.f(c, "blendWeight", weight);
+                w.t.push(cons, c);
+            }
+        }
         for (j, &key) in shape.keys.iter().enumerate() {
             out.push((shape, j, pg, key, w.guid("CFormGuid", "Key [  ]")));
         }
@@ -393,6 +510,8 @@ struct W {
     layer_root: usize,
     group: usize,
     fv: FilterVals,
+    /// The constraint list of each morph target list, for weight limits.
+    limits_of: HashMap<usize, usize>,
 }
 
 /// The filter graph's shared vocabulary: value ids, values and the two
@@ -501,7 +620,7 @@ impl W {
     fn controllable(
         &mut self,
         name: &str,
-        visible: bool,
+        (visible, locked): (bool, bool),
         parent: Option<usize>,
         grid: usize,
         extensions: &[usize],
@@ -509,7 +628,7 @@ impl W {
         let c = self.t.obj("ACParameterControllableSource");
         self.t.s(c, "localName", name);
         self.t.b(c, "isVisible", visible);
-        self.t.b(c, "isLocked", false);
+        self.t.b(c, "isLocked", locked);
         match parent {
             Some(p) => self.t.set(c, "parentGuid", p),
             None => self.t.null(c, "parentGuid"),
@@ -518,7 +637,8 @@ impl W {
         let morph = self.t.obj("KeyFormMorphTargetSet");
         let targets = self.t.list(morph, "carray_list", "_morphTargets");
         let cons = self.t.obj("MorphTargetBlendWeightConstraintSet");
-        self.t.list(cons, "carray_list", "_constraints");
+        let limits = self.t.list(cons, "carray_list", "_constraints");
+        self.limits_of.insert(targets, limits);
         self.t.set(morph, "blendWeightConstraintSet", cons);
         self.t.set(c, "keyformMorphTargetSet", morph);
         let exts = self.t.list(c, "carray_list", "_extensions");
@@ -560,6 +680,101 @@ impl W {
         param_guids: &[usize],
         slots: usize,
     ) -> (usize, Vec<usize>) {
+        self.grid_with(axes, param_guids, slots, &[])
+    }
+
+    /// The interpolation fields of a binding: straight, or the curve.
+    fn interpolation(&mut self, b: usize, curve: Option<CurveKind>) {
+        let (token, points, scale) = match curve {
+            Some(CurveKind::Ellipse { points, scale }) => ("ELLIPSE", points, scale),
+            Some(CurveKind::Sns { points }) => ("SNS_CURVE", points, 1.0),
+            None => ("LINEAR", 1, 1.0),
+        };
+        self.t.enum_v(b, "InterpolationType", "interpolationType", "LINEAR");
+        self.t.enum_v(b, "ExtendedInterpolationType", "extendedInterpolationType", token);
+        self.t.i(b, "insertPointCount", i64::from(points.clamp(1, 20)));
+        self.t.f(b, "extendedInterpolationScale", scale);
+        self.t.s(b, "description", "");
+    }
+
+    /// Extended interpolation the way Cubism Editor stores it (read off its
+    /// projects): the object keeps its own keys and keyforms, its binding
+    /// names the curve, and this extension holds the grid with the keys
+    /// along the curve. `keys` are those, `own` the object's keyform guids;
+    /// every `steps`th slot is one of the object's own keys and shares its
+    /// guid. Returns the extension, the list its added keyforms go in and
+    /// (slot, guid) for each of them.
+    fn curve_extension(
+        &mut self,
+        (owner, grid): (usize, usize),
+        param_guid: Option<usize>,
+        keys: &[f32],
+        kind: CurveKind,
+        own: &[usize],
+    ) -> (usize, usize, Vec<(usize, usize)>) {
+        let steps = usize::from(kind.points().clamp(1, 20)) + 1;
+        let ext = self.t.obj("CExtendedInterpolationExtension");
+        self.extension_super(ext, owner);
+        let eg = self.t.obj("KeyformGridSource");
+        let on_grid = self.t.list(eg, "array_list", "keyformsOnGrid");
+        let b = self.t.obj("KeyformBindingSource");
+        self.t.share(b);
+        // the binding points back at the object's own grid, as Cubism's does
+        self.t.set(b, "_gridSource", grid);
+        if let Some(g) = param_guid {
+            self.t.set(b, "parameterGuid", g);
+        }
+        let kl = self.t.list(b, "array_list", "keys");
+        for k in keys {
+            let f = self.t.obj("f");
+            if let Some(n) = self.t.nodes.get_mut(f) {
+                n.text = fmt_f(*k);
+            }
+            self.t.push(kl, f);
+        }
+        self.interpolation(b, Some(kind));
+        let mut added = Vec::new();
+        for slot in 0..keys.len() {
+            let kog = self.t.obj("KeyformOnGrid");
+            let ak = self.t.obj("KeyformGridAccessKey");
+            let list = self.t.list(ak, "array_list", "_keyOnParameterList");
+            let kop = self.t.obj("KeyOnParameter");
+            self.t.set(kop, "binding", b);
+            self.t.i(kop, "keyIndex", slot as i64);
+            self.t.push(list, kop);
+            self.t.set(kog, "accessKey", ak);
+            let g = match own.get(slot / steps).filter(|_| slot % steps == 0) {
+                Some(&g) => g,
+                None => {
+                    let g = self.guid("CFormGuid", NOTE_NONE);
+                    added.push((slot, g));
+                    g
+                }
+            };
+            self.t.set(kog, "keyformGuid", g);
+            self.t.push(on_grid, kog);
+        }
+        let bl = self.t.list(eg, "array_list", "keyformBindings");
+        self.t.push(bl, b);
+        self.t.set(ext, "extendedKeyformGridSource", eg);
+        let forms = self.t.list(ext, "carray_list", "normalExtendedKeyforms");
+        let set = self.t.obj("ExtendedKeyFormMorphTargetSet");
+        self.t.list(set, "carray_list", "_morphTargets");
+        let settings = self.t.obj_with("hash_map", &[("keyType", "string".into())]);
+        self.t.set(set, "extendedInterpolationSettings", settings);
+        self.t.set(ext, "_extendedKeyformMorphTargetSet", set);
+        self.t.list(ext, "carray_list", "morphTargetExtendedKeyforms");
+        (ext, forms, added)
+    }
+
+    /// `grid`, with the curves of the binding written onto their axes.
+    fn grid_with(
+        &mut self,
+        axes: &[(usize, Vec<f32>)],
+        param_guids: &[usize],
+        slots: usize,
+        curves: &[AxisCurve],
+    ) -> (usize, Vec<usize>) {
         let grid = self.t.obj("KeyformGridSource");
         let on_grid = self.t.list(grid, "array_list", "keyformsOnGrid");
         let mut bindings = Vec::with_capacity(axes.len());
@@ -578,11 +793,8 @@ impl W {
                 }
                 self.t.push(kl, f);
             }
-            self.t.enum_v(b, "InterpolationType", "interpolationType", "LINEAR");
-            self.t.enum_v(b, "ExtendedInterpolationType", "extendedInterpolationType", "LINEAR");
-            self.t.i(b, "insertPointCount", 1);
-            self.t.f(b, "extendedInterpolationScale", 1.0);
-            self.t.s(b, "description", "");
+            let curve = curves.iter().find(|c| c.parameter as usize == *p).map(|c| c.kind);
+            self.interpolation(b, curve);
             bindings.push(b);
         }
         let lens: Vec<usize> = axes.iter().map(|(_, k)| k.len().max(1)).collect();
@@ -627,7 +839,7 @@ impl W {
     /// pools (three floats a keyform; empty or short is neutral).
     fn colors(&mut self, form: usize, coord: usize, multiply: &[f32], screen: &[f32], k: usize) {
         let mut color = |field: &'static str, pool: &[f32], neutral: f32| {
-            let at = |c: usize| pool.get(k * 3 + c).copied().unwrap_or(neutral).to_string();
+            let at = |c: usize| fmt_f(pool.get(k * 3 + c).copied().unwrap_or(neutral));
             let obj = self.t.obj_with(
                 "CFloatColor",
                 &[("red", at(0)), ("green", at(1)), ("blue", at(2)), ("alpha", "1.0".into())],
@@ -889,9 +1101,9 @@ pub fn to_cmo3_for(x: &Cmo3Export, editor: Cmo3Editor) -> Result<Vec<u8>, Import
             changed.len(),
             changed.join(", ")
         );
-        return to_cmo3(&Cmo3Export { model: &model, ..*x });
+        return project(&Cmo3Export { model: &model, ..*x }, editor);
     }
-    to_cmo3(x)
+    project(x, editor)
 }
 
 /// An ID Cubism Editor takes: ASCII letters, digits and `_`, and not
@@ -987,9 +1199,44 @@ fn cubism_ids(
 }
 
 pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
-    // the project gets the bones baked and the curves as plain keys too
-    // (Cubism's own curve setting is not written yet)
-    let baked = crate::moc3_export::export_copy(x.model)?;
+    project(x, Cmo3Editor::Latest)
+}
+
+/// The file version a project for Cubism 5.2 is stamped with: 5.2.0's.
+/// The default stamp is 5.2.3's, and an older 5.2 warns that the file
+/// comes from a newer editor before it opens it.
+const FILE_VERSION_52: &str = "502000003";
+
+/// The curve a project stores as extended interpolation: the object is
+/// keyed on that one parameter alone, with the three keys a curve needs.
+/// (Cubism's layout for a curve on an object with more parameters, or with
+/// blend shapes, has not been read off a project yet.)
+fn keeps_curve(binding: &Binding) -> Option<CurveKind> {
+    let [axis] = binding.axes.as_slice() else { return None };
+    let [curve] = binding.curves.as_slice() else { return None };
+    (curve.parameter == axis.parameter && axis.keys.len() >= 3).then_some(curve.kind)
+}
+
+fn project(x: &Cmo3Export, editor: Cmo3Editor) -> Result<Vec<u8>, ImportError> {
+    // the project gets the bones baked. A curve goes out as Cubism's own
+    // extended interpolation where its layout is known (`keeps_curve`),
+    // and as plain keys along it everywhere else
+    let baked = crate::moc3_export::export_copy_with(x.model, |m, t| {
+        let (binding, shapes) = match t {
+            Target::Deformer(i) => match m.deformers.get(i) {
+                Some(d) if matches!(d.kind, DeformerKind::Warp(_)) => {
+                    (&d.binding, d.blend_shapes.len())
+                }
+                _ => return false,
+            },
+            Target::ArtMesh(k) => match m.art_meshes.get(k) {
+                Some(a) => (&a.binding, a.blend_shapes.len()),
+                None => return false,
+            },
+            Target::Part(_) => return false,
+        };
+        shapes == 0 && keeps_curve(binding).is_some()
+    })?;
     let model = baked.as_ref().unwrap_or(x.model);
     if let Some((m, [pn, an, mn, dn], changed)) = cubism_ids(model, x) {
         log::warn!(
@@ -1005,12 +1252,30 @@ pub fn to_cmo3(x: &Cmo3Export) -> Result<Vec<u8>, ImportError> {
             deformer_names: &dn,
             ..*x
         };
-        return write_project(&y, &m);
+        return write_project(&y, &m, editor);
     }
-    write_project(x, model)
+    write_project(x, model, editor)
 }
 
-fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> {
+fn write_project(
+    x: &Cmo3Export,
+    model: &Model,
+    editor: Cmo3Editor,
+) -> Result<Vec<u8>, ImportError> {
+    // the same model with every curve as plain keys along it: where a
+    // curve goes out as Cubism's setting, its added keyforms come from here
+    let flat = ayatsuri_core::edit::has_curves(model).then(|| {
+        let mut f = model.clone();
+        ayatsuri_core::edit::bake_curves(&mut f);
+        f
+    });
+    let side = x.editing;
+    // baked bones add deformers: the editor's deformer indices only hold
+    // while the list is the one it knows
+    let same_deformers = x.model.deformers.len() == model.deformers.len();
+    // a 2D pad needs its Y right after its X in the file
+    let pad_x: Vec<u32> =
+        side.combined.iter().filter(|(px, py)| *py == *px + 1).map(|(px, _)| *px).collect();
     let c = model.canvas;
     let (cw, ch) = (c.width.round() as i64, c.height.round() as i64);
     if !(1..=65536).contains(&cw) || !(1..=65536).contains(&ch) {
@@ -1084,6 +1349,9 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
             return Err(err(format!("{}: no resting shape", m.id)));
         }
         let tex = pages.get(m.texture as usize).and_then(Option::as_ref);
+        // Cubism reads the art through the mesh's own points, so they go
+        // where the art is, not where the default pose bends them to
+        let px = on_art(tex, &m.uvs, &px, (cw, ch));
         materials
             .push(material(tex, &m.uvs, &px, (cw, ch)).map_err(|e| err(format!("{}: {e}", m.id)))?);
         points.push(px);
@@ -1170,8 +1438,7 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
     let opts = t.obj_with("hash_map", &[("keyType", "string".into())]);
     t.share(opts);
     let mut ids = Ids(seed | 1);
-    let root_u = ids.uuid();
-    let root_deformer = t.guid("CDeformerGuid", &root_u, "ROOT");
+    let root_deformer = t.guid("CDeformerGuid", ROOT_DEFORMER_UUID, "ROOT");
     let zero_deformer = t.guid("CDeformerGuid", ZERO_UUID, "NOT INITIALIZED");
     let lg = ids.uuid();
     let layered_guid = t.guid("CLayeredImageGuid", &lg, NOTE_NONE);
@@ -1242,6 +1509,7 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
         layer_root,
         group,
         fv,
+        limits_of: HashMap::new(),
     };
 
     // 4a. parameters, their guids and folders
@@ -1312,10 +1580,26 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
                 (&r.opacities, r.angles.len().max(1))
             }
         };
-        let (grid, form_guids) = w.grid(&axes, &param_guids, slots);
+        let (grid, form_guids) = w.grid_with(&axes, &param_guids, slots, &d.binding.curves);
+        // the keys along a curve, from the copy with every curve as keys
+        let curved = keeps_curve(&d.binding).zip(flat.as_ref().and_then(|f| f.deformers.get(i)));
+        let curve_ext = curved.and_then(|(kind, fd)| {
+            let axis = fd.binding.axes.first()?;
+            let pg = param_guids.get(axis.parameter as usize).copied();
+            Some((w.curve_extension((node, grid), pg, &axis.keys, kind, &form_guids), fd))
+        });
+        let extensions: Vec<usize> = curve_ext.iter().map(|((e, _, _), _)| *e).collect();
         let name = name_or(x.deformer_names, i, &d.id);
-        let (ctrl, morphs) =
-            w.controllable(&name, d.visible, Some(part_guid(d.parent_part)), grid, &[]);
+        let before = x.model.deformers.get(i).filter(|_| same_deformers).map(|o| &o.id);
+        let shown = d.visible && !(same_deformers && side.hidden_deformers.contains(&(i as u32)));
+        let locked = named(side.keep.map(|k| &k.locked_deformers), &d.id, before);
+        let (ctrl, morphs) = w.controllable(
+            &name,
+            (shown, locked),
+            Some(part_guid(d.parent_part)),
+            grid,
+            &extensions,
+        );
         let dsrc = w.t.obj("ACDeformerSource");
         w.t.set(dsrc, "super", ctrl);
         if let Some(&g) = deformer_guids.get(i) {
@@ -1336,21 +1620,38 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
                 w.t.b(node, "isQuadTransform", wd.quad);
                 let forms = w.t.list(node, "carray_list", "keyforms");
                 let per = ((wd.rows + 1) * (wd.cols + 1) * 2) as usize;
-                for (s, &g) in form_guids.iter().enumerate() {
+                // keyform `s` of `from` (this warp, or its copy with the
+                // curve as keys) under guid `g`, onto `list`
+                let put = |w: &mut W,
+                           from: &ayatsuri_format::model::Deformer,
+                           s: usize,
+                           g: usize,
+                           list: usize| {
+                    let DeformerKind::Warp(fw) = &from.kind else { return };
                     let form = w.t.obj("CWarpDeformerForm");
                     let df = w.t.obj("ACDeformerForm");
                     let acf = w.ac_form(g, node);
                     w.t.set(df, "super", acf);
-                    w.t.f(df, "opacity", opacities.get(s).copied().unwrap_or(1.0));
-                    w.colors(df, coord, &d.multiply, &d.screen, s);
+                    w.t.f(df, "opacity", fw.opacities.get(s).copied().unwrap_or(1.0));
+                    w.colors(df, coord, &from.multiply, &from.screen, s);
                     w.t.set(form, "super", df);
-                    let pts = wd.positions.get(s * per..(s + 1) * per).unwrap_or(&[]);
+                    let pts = fw.positions.get(s * per..(s + 1) * per).unwrap_or(&[]);
                     let pts = convert(space, pts);
                     w.t.floats(form, "positions", &pts);
-                    w.t.push(forms, form);
+                    w.t.push(list, form);
+                };
+                for (s, &g) in form_guids.iter().enumerate() {
+                    put(&mut w, d, s, g, forms);
+                }
+                if let Some(((_, list, added), fd)) = &curve_ext {
+                    for &(s, g) in added {
+                        put(&mut w, fd, s, g, *list);
+                    }
                 }
                 let target = Target::Deformer(i);
-                for (shape, j, pg, key, g) in shape_keys(&mut w, &d.blend_shapes, &param_guids) {
+                for (shape, j, pg, key, g) in
+                    shape_keys(&mut w, morphs, &d.blend_shapes, &param_guids)
+                {
                     let at = |ch, width| shape_value(model, target, shape, ch, j, width);
                     let form = w.t.obj("CWarpDeformerForm");
                     let df = w.t.obj("ACDeformerForm");
@@ -1401,7 +1702,9 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
                     w.t.push(forms, form);
                 }
                 let target = Target::Deformer(i);
-                for (shape, j, pg, key, g) in shape_keys(&mut w, &d.blend_shapes, &param_guids) {
+                for (shape, j, pg, key, g) in
+                    shape_keys(&mut w, morphs, &d.blend_shapes, &param_guids)
+                {
                     let at = |ch, width| shape_value(model, target, shape, ch, j, width);
                     let one = |ch, d: f32| at(ch, 1).first().copied().unwrap_or(d);
                     let (ox, oy) = (
@@ -1633,13 +1936,24 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
             m.binding.axes.iter().map(|a| (a.parameter as usize, a.keys.clone())).collect();
         let per = n * 2;
         let slots = m.positions.len().checked_div(per).unwrap_or(0).max(1);
-        let (grid, form_guids) = w.grid(&axes, &param_guids, slots);
+        let (grid, form_guids) = w.grid_with(&axes, &param_guids, slots, &m.binding.curves);
+        let curved = keeps_curve(&m.binding).zip(flat.as_ref().and_then(|f| f.art_meshes.get(k)));
+        let curve_ext = curved.and_then(|(kind, fm)| {
+            let axis = fm.binding.axes.first()?;
+            let pg = param_guids.get(axis.parameter as usize).copied();
+            Some((w.curve_extension((node, grid), pg, &axis.keys, kind, &form_guids), fm))
+        });
+        let mut extensions = vec![em, tie, meshgen];
+        extensions.extend(curve_ext.iter().map(|((e, _, _), _)| *e));
+        let before = x.model.art_meshes.get(k).map(|o| &o.id);
+        let shown = m.visible && !side.hidden_meshes.contains(&(k as u32));
+        let locked = named(side.keep.map(|kp| &kp.locked_meshes), &m.id, before);
         let (ctrl, morphs) = w.controllable(
             &name,
-            m.visible,
+            (shown, locked),
             Some(part_guid(m.parent_part)),
             grid,
-            &[em, tie, meshgen],
+            &extensions,
         );
         let dsrc = w.t.obj("ACDrawableSource");
         w.t.set(dsrc, "super", ctrl);
@@ -1666,27 +1980,38 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
         let idx: Vec<i64> = m.indices.iter().map(|&i| i64::from(i)).collect();
         w.t.ints(node, "int-array", "indices", &idx);
         let forms = w.t.list(node, "carray_list", "keyforms");
+        // keyform `s` of `from` (this mesh, or its copy with the curve as
+        // keys) under guid `g`, onto `list`
+        let put =
+            |w: &mut W, from: &ayatsuri_format::model::ArtMesh, s: usize, g: usize, list: usize| {
+                let form = w.t.obj("CArtMeshForm");
+                let df = w.t.obj("ACDrawableForm");
+                let acf = w.ac_form(g, node);
+                w.t.set(df, "super", acf);
+                let order = from.draw_orders.get(s).copied().unwrap_or(500.0);
+                w.t.i(df, "drawOrder", order.round() as i64);
+                w.t.f(df, "opacity", from.opacities.get(s).copied().unwrap_or(1.0));
+                w.colors(df, coord, &from.multiply, &from.screen, s);
+                w.t.set(form, "super", df);
+                let pts = from.positions.get(s * per..(s + 1) * per).unwrap_or(&[]);
+                let pts = convert(space, pts);
+                w.t.floats(form, "positions", &pts);
+                w.t.push(list, form);
+            };
         for (s, &g) in form_guids.iter().enumerate() {
-            let form = w.t.obj("CArtMeshForm");
-            let df = w.t.obj("ACDrawableForm");
-            let acf = w.ac_form(g, node);
-            w.t.set(df, "super", acf);
-            let order = m.draw_orders.get(s).copied().unwrap_or(500.0);
-            w.t.i(df, "drawOrder", order.round() as i64);
-            w.t.f(df, "opacity", m.opacities.get(s).copied().unwrap_or(1.0));
-            w.colors(df, coord, &m.multiply, &m.screen, s);
-            w.t.set(form, "super", df);
-            let pts = m.positions.get(s * per..(s + 1) * per).unwrap_or(&[]);
-            let pts = convert(space, pts);
-            w.t.floats(form, "positions", &pts);
-            w.t.push(forms, form);
+            put(&mut w, m, s, g, forms);
+        }
+        if let Some(((_, list, added), fm)) = &curve_ext {
+            for &(s, g) in added {
+                put(&mut w, fm, s, g, *list);
+            }
         }
         // a blend shape does not move the mesh in the draw order: its keys
         // keep the order at the defaults
         let base_order = ayatsuri_core::shapes::base(model, Target::ArtMesh(k), Channel::DrawOrder)
             .and_then(|v| v.first().copied())
             .unwrap_or_else(|| m.draw_orders.first().copied().unwrap_or(500.0));
-        for (shape, j, pg, key, g) in shape_keys(&mut w, &m.blend_shapes, &param_guids) {
+        for (shape, j, pg, key, g) in shape_keys(&mut w, morphs, &m.blend_shapes, &param_guids) {
             let at = |ch, width| shape_value(model, Target::ArtMesh(k), shape, ch, j, width);
             let form = w.t.obj("CArtMeshForm");
             let df = w.t.obj("ACDrawableForm");
@@ -1730,6 +2055,53 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
         w.t.enum_v(node, "TextureState", "textureState", "TEXTURE_ATLAS");
         w.t.s(node, "userData", "");
     }
+
+    // each glue's ID and guid, made here because a part lists its glue
+    // among its children: one no part lists stops Cubism Editor's check
+    // of the project as it loads
+    let mut glue_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut glue_guids = Vec::with_capacity(model.glues.len());
+    for g in &model.glues {
+        let usable = mesh_guids.get(g.art_mesh_a as usize).is_some()
+            && mesh_guids.get(g.art_mesh_b as usize).is_some()
+            && g.indices.len() == g.weights.len();
+        if !usable {
+            glue_guids.push(None);
+            continue;
+        }
+        // an ID Cubism Editor takes, and no other glue's
+        let clean: String =
+            g.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+        let mut id = if clean.is_empty() { "Glue".to_string() } else { clean };
+        let stem = id.clone();
+        let mut n = 2;
+        while !glue_ids.insert(id.clone()) {
+            id = format!("{stem}_{n}");
+            n += 1;
+        }
+        let guid = w.guid("CAffecterGuid", &id);
+        glue_guids.push(Some((id, guid)));
+    }
+    // the part each glue is listed under: the one its project had it in,
+    // else the root (the slot past the last part)
+    let glue_slot: Vec<usize> = model
+        .glues
+        .iter()
+        .map(|g| {
+            side.keep
+                .and_then(|k| k.glue_parts.iter().find(|(id, _)| *id == g.id))
+                .and_then(|(_, part)| {
+                    model.parts.iter().position(|p| p.id == *part).or_else(|| {
+                        x.model
+                            .parts
+                            .iter()
+                            .position(|p| p.id == *part)
+                            .filter(|_| x.model.parts.len() == model.parts.len())
+                    })
+                })
+                .unwrap_or(model.parts.len())
+        })
+        .collect();
 
     // 4g. parts, with their children in palette order: higher model
     //     indices draw in front, so they come first
@@ -1798,7 +2170,10 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
             binding.axes.iter().map(|a| (a.parameter as usize, a.keys.clone())).collect();
         let (grid, form_guids) = w.grid(&axes, &param_guids, orders.len().max(1));
         let parent = if is_root { None } else { Some(part_guid(parent_of_this)) };
-        let (ctrl, _) = w.controllable(&name, visible, parent, grid, &[]);
+        let before = x.model.parts.get(pi).filter(|_| !is_root).map(|o| &o.id);
+        let shown = visible && (is_root || !side.hidden_parts.contains(&(pi as u32)));
+        let locked = !is_root && named(side.keep.map(|k| &k.locked_parts), &id, before);
+        let (ctrl, _) = w.controllable(&name, (shown, locked), parent, grid, &[]);
         w.t.set(node, "super", ctrl);
         let g = if is_root {
             root_part_guid
@@ -1819,6 +2194,11 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
         }
         for (_, g) in kids {
             w.t.push(list, g);
+        }
+        for (made, _) in glue_guids.iter().zip(&glue_slot).filter(|(_, slot)| **slot == pi) {
+            if let Some((_, guid)) = made {
+                w.t.push(list, *guid);
+            }
         }
         w.t.set(node, "targetDeformerGuid", w.zero_deformer);
         let forms = w.t.list(node, "carray_list", "keyforms");
@@ -1918,8 +2298,13 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
         w.t.set(ps, "id", pid);
         w.t.enum_v(ps, "Type", "paramType", if p.blend_shape { "MORPH_TARGET" } else { "NORMAL" });
         w.t.s(ps, "name", &name_or(x.param_names, i, &p.id));
-        w.t.s(ps, "description", "");
-        w.t.b(ps, "combined", false);
+        let before = x.model.parameters.get(i).map(|o| &o.id);
+        let note = side
+            .keep
+            .and_then(|k| k.param_notes.iter().find(|(id, _)| *id == p.id || Some(id) == before))
+            .map_or("", |(_, note)| note.as_str());
+        w.t.s(ps, "description", note);
+        w.t.b(ps, "combined", pad_x.contains(&(i as u32)));
         let fg = folder_of
             .get(i)
             .copied()
@@ -1967,8 +2352,58 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
     }
     w.t.set(ms, "deformerSourceSet", dfs);
     let afs = w.t.obj("CAffecterSourceSet");
-    w.t.list(afs, "carray_list", "_sources");
+    let glue_list = w.t.list(afs, "carray_list", "_sources");
     w.t.set(ms, "affecterSourceSet", afs);
+    // glue: the two meshes and each pair of points, a point named by its
+    // uid, which is its index (the editable meshes above number them so)
+    for ((g, made), slot) in model.glues.iter().zip(&glue_guids).zip(&glue_slot) {
+        let Some((id, guid)) = made.clone() else {
+            continue;
+        };
+        let glue_part = match slot {
+            s if *s < model.parts.len() => part_guid(Some(*s as u32)),
+            _ => root_part_guid,
+        };
+        let (Some(&ga), Some(&gb)) =
+            (mesh_guids.get(g.art_mesh_a as usize), mesh_guids.get(g.art_mesh_b as usize))
+        else {
+            continue;
+        };
+        let node = w.t.obj("CGlueSource");
+        w.t.share(node);
+        let axes: Vec<(usize, Vec<f32>)> =
+            g.binding.axes.iter().map(|a| (a.parameter as usize, a.keys.clone())).collect();
+        let (grid, form_guids) = w.grid(&axes, &param_guids, g.intensities.len().max(1));
+        let (ctrl, _) = w.controllable(&g.id, (true, false), Some(glue_part), grid, &[]);
+        let aff = w.t.obj("ACAffecterSource");
+        w.t.set(aff, "super", ctrl);
+        w.t.set(aff, "guid", guid);
+        let aid = w.t.obj_with("CAffecterId", &[("idstr", id)]);
+        w.t.set(aff, "id", aid);
+        w.t.set(aff, "targetDeformerGuid", w.root_deformer);
+        w.t.i(aff, "editVersion", 1);
+        w.t.set(node, "super", aff);
+        w.t.floats(node, "weights", &g.weights);
+        let forms = w.t.list(node, "carray_list", "keyforms");
+        for (k, &fg) in form_guids.iter().enumerate() {
+            let form = w.t.obj("CGlueForm");
+            let af = w.t.obj("ACAffecterForm");
+            let acf = w.ac_form(fg, node);
+            w.t.set(af, "super", acf);
+            w.t.set(form, "super", af);
+            w.t.f(form, "intensity", g.intensities.get(k).copied().unwrap_or(1.0));
+            w.t.push(forms, form);
+        }
+        w.t.set(node, "targetArtMeshA_guid", ga);
+        w.t.set(node, "targetArtMeshB_guid", gb);
+        let uids: Vec<i64> = g.indices.iter().map(|&i| i64::from(i)).collect();
+        w.t.ints(node, "long-array", "bindVertexUids", &uids);
+        let tab = w.t.obj("GVector2");
+        w.t.f(tab, "x", 0.0);
+        w.t.f(tab, "y", 0.0);
+        w.t.set(node, "tabPosOnCanvas", tab);
+        w.t.push(glue_list, node);
+    }
     let pss = w.t.obj("CPartSourceSet");
     let l = w.t.list(pss, "carray_list", "_sources");
     w.t.push(l, root_part);
@@ -2237,7 +2672,14 @@ fn write_project(x: &Cmo3Export, model: &Model) -> Result<Vec<u8>, ImportError> 
     w.t.set(ms, "motionSyncSettingsSet", msync);
 
     // 5. the archive
-    let xml = w.t.emit(HEAD, ms);
+    let mut xml = w.t.emit(HEAD, ms);
+    if editor == Cmo3Editor::V52 {
+        xml = xml.replacen(
+            "fileFormatVersion=\"502030002\"",
+            &format!("fileFormatVersion=\"{FILE_VERSION_52}\""),
+            1,
+        );
+    }
     let W { mut files, .. } = w;
     // nothing leaves that the strict reading refuses
     let doc = super::xml::Doc::parse(xml.as_bytes())?;

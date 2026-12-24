@@ -260,6 +260,13 @@ pub struct Session {
     /// Reset shapes by (mesh ID, page), see `stash_art`.
     art_by_page: HashMap<(String, u32), (Vec<f32>, Vec<u16>)>,
     pub bezier_nets: HashMap<(usize, usize), ayatsuri_core::bezier::Lattice>,
+    /// The Cubism Editor project this model came from: path, size and
+    /// hash. A .cmo3 export starts from that file while it is unchanged.
+    pub cmo3_source: Option<(PathBuf, u64, u64)>,
+    /// What the Cubism project this model came from said that the model
+    /// has no place for (locks, parameter descriptions): a .cmo3 export
+    /// gives it back.
+    pub cubism_keep: ayatsuri_format::CubismKeep,
     undo: Vec<Model>,
     redo: Vec<Model>,
 }
@@ -927,6 +934,7 @@ impl Session {
             }
         }
         let deformer_names = out.deformer_names;
+        let (keep, hidden, combined) = (out.keep, out.hidden, out.combined);
         let imported = out.imported;
         let tex_names = (0..imported.textures.len()).map(|i| format!("texture_{i:02}")).collect();
         let part_names = imported.part_names.clone();
@@ -948,6 +956,17 @@ impl Session {
         }
         if deformer_names.len() == s.deformer_names.len() {
             s.deformer_names = deformer_names;
+        }
+        s.cmo3_source =
+            Some((path.to_path_buf(), bytes.len() as u64, ayatsuri_import::cmo3_hash(&bytes)));
+        s.cubism_keep = keep;
+        let [meshes, parts, deformers] = &hidden;
+        s.hide(meshes, parts, deformers);
+        for (px, py) in combined {
+            let pair = (px as usize, py as usize);
+            if !s.combined.contains(&pair) {
+                s.combined.push(pair);
+            }
         }
         s.modified = true;
         Ok(s)
@@ -1235,6 +1254,9 @@ impl Session {
             s.guide_images = d.guide_images.clone();
             s.guide_textures = vec![None; s.guide_images.len()];
             s.hide(&d.hidden_meshes, &d.hidden_parts, &d.hidden_deformers);
+            s.cmo3_source =
+                d.cmo3_source.as_ref().map(|(p, len, hash)| (PathBuf::from(p), *len, *hash));
+            s.cubism_keep = d.cubism.clone();
             let index_of: HashMap<&str, usize> = s
                 .puppet
                 .model()
@@ -1651,6 +1673,8 @@ impl Session {
             layer_pages: Vec::new(),
             art_by_page: HashMap::new(),
             bezier_nets: HashMap::new(),
+            cmo3_source: None,
+            cubism_keep: Default::default(),
             undo: Vec::new(),
             redo: Vec::new(),
         })
@@ -2242,6 +2266,11 @@ impl Session {
                 hidden_meshes: hidden_indices(&self.mesh_shown),
                 hidden_parts: hidden_indices(&self.part_shown),
                 hidden_deformers: hidden_indices(&self.deformer_shown),
+                cubism: self.cubism_keep.clone(),
+                cmo3_source: self
+                    .cmo3_source
+                    .as_ref()
+                    .map(|(p, len, hash)| (p.to_string_lossy().into_owned(), *len, *hash)),
                 bezier_nets: {
                     let defs = &self.puppet.model().deformers;
                     let mut nets: Vec<(String, u32, u32, u32, Vec<f32>)> = self

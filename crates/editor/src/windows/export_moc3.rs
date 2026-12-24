@@ -406,30 +406,94 @@ impl EditorUi {
             .map(|g| (g.name.clone(), g.params.iter().map(|&p| p as u32).collect()))
             .collect();
         let started = std::time::Instant::now();
-        let out = ayatsuri_import::to_cmo3_for(
-            &ayatsuri_import::Cmo3Export {
-                name,
-                model: s.puppet.model(),
-                textures: &s.texture_pngs,
-                param_names: &s.param_names,
-                part_names: &s.part_names,
-                deformer_names: &s.deformer_names,
-                mesh_names: &s.mesh_names,
-                param_groups: &param_groups,
+        let off = |shown: &[bool]| -> Vec<u32> {
+            shown.iter().enumerate().filter(|(_, on)| !**on).map(|(i, _)| i as u32).collect()
+        };
+        let hidden = [off(&s.mesh_shown), off(&s.part_shown), off(&s.deformer_shown)];
+        let combined: Vec<(u32, u32)> =
+            s.combined.iter().map(|&(px, py)| (px as u32, py as u32)).collect();
+        let export = ayatsuri_import::Cmo3Export {
+            name,
+            model: s.puppet.model(),
+            textures: &s.texture_pngs,
+            param_names: &s.param_names,
+            part_names: &s.part_names,
+            deformer_names: &s.deformer_names,
+            mesh_names: &s.mesh_names,
+            param_groups: &param_groups,
+            editing: ayatsuri_import::Cmo3Editing {
+                keep: Some(&s.cubism_keep),
+                hidden_meshes: &hidden[0],
+                hidden_parts: &hidden[1],
+                hidden_deformers: &hidden[2],
+                combined: &combined,
             },
-            dlg.cmo3_editor,
-        );
+        };
+        // the project this model came from, when it is still there as it
+        // was: the export starts from it, and what was not changed here
+        // goes out as it came in
+        let source = s.cmo3_source.as_ref().and_then(|(from, len, hash)| {
+            let bytes = std::fs::read(from).ok()?;
+            let same = bytes.len() as u64 == *len && ayatsuri_import::cmo3_hash(&bytes) == *hash;
+            if !same {
+                log::warn!(
+                    "cmo3: {} changed since it was imported; the project is written from the model",
+                    from.display()
+                );
+            }
+            same.then_some(bytes)
+        });
+        let onto = source.and_then(|bytes| {
+            match ayatsuri_import::to_cmo3_onto(&export, dlg.cmo3_editor, &bytes) {
+                Ok(ayatsuri_import::Patched::Done { bytes, changed: 0 }) => {
+                    log::info!("cmo3: nothing changed; the project goes out as it came in");
+                    Some(bytes)
+                }
+                Ok(ayatsuri_import::Patched::Done { bytes, changed }) => {
+                    log::info!("cmo3: {changed} changed objects written onto the project");
+                    Some(bytes)
+                }
+                Ok(ayatsuri_import::Patched::Rebuild(why)) => {
+                    log::warn!(
+                        "cmo3: {why}, so the project is written from the model; layers, edit points and other Cubism Editor data are not kept"
+                    );
+                    None
+                }
+                Err(e) => {
+                    log::warn!("cmo3: writing onto the project failed ({e}); written from the model");
+                    None
+                }
+            }
+        });
+        let out = match onto {
+            Some(bytes) => Ok(bytes),
+            None => {
+                // Cubism Editor hides a triangle wound against its art on a
+                // mesh that culls its back faces; this editor draws both
+                // sides, so such a mesh goes out double-sided
+                let mut model = s.puppet.model().clone();
+                for i in ayatsuri_core::edit::part_culled_meshes(&model) {
+                    if let Some(m) = model.art_meshes.get_mut(i) {
+                        m.flags |= ayatsuri_format::model::flags::DOUBLE_SIDED;
+                    }
+                }
+                let export = ayatsuri_import::Cmo3Export { model: &model, ..export };
+                ayatsuri_import::to_cmo3_for(&export, dlg.cmo3_editor)
+            }
+        };
         match out.and_then(|bytes| {
-            std::fs::write(path, &bytes).map(|()| bytes.len()).map_err(|e| {
+            std::fs::write(path, &bytes).map(|()| bytes).map_err(|e| {
                 ayatsuri_import::ImportError::Export(format!("{}: {e}", path.display()))
             })
         }) {
-            Ok(size) => log::info!(
-                "exported {} ({:.1} MB) in {:.1} s",
-                path.display(),
-                size as f64 / 1e6,
-                started.elapsed().as_secs_f32()
-            ),
+            Ok(bytes) => {
+                log::info!(
+                    "exported {} ({:.1} MB) in {:.1} s",
+                    path.display(),
+                    bytes.len() as f64 / 1e6,
+                    started.elapsed().as_secs_f32()
+                );
+            }
             Err(e) => log::error!("cmo3 export failed: {e}"),
         }
     }

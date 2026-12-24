@@ -14,9 +14,9 @@ pub mod writer;
 pub use model::Model;
 pub use paramctrl::{CalcUnit, CtrlPoint, ParamController};
 pub use payload::{
-    Animation, AomPayload, Composition, Curve, CurveTarget, DisplayInfo, Event, Expression,
-    ExpressionBlend, ExpressionParam, GuideImage, GuideLine, Interp, Key, Layer, LayerSource, Meta,
-    Playlist, PlaylistGroup, PlaylistScene, SceneKind, Track,
+    Animation, AomPayload, Composition, CubismKeep, Curve, CurveTarget, DisplayInfo, Event,
+    Expression, ExpressionBlend, ExpressionParam, GuideImage, GuideLine, Interp, Key, Layer,
+    LayerSource, Meta, Playlist, PlaylistGroup, PlaylistScene, SceneKind, Track,
 };
 pub use read::read;
 pub use writer::write;

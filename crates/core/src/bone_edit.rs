@@ -8,6 +8,7 @@
 
 use ayatsuri_format::model::{
     Binding, BoneData, BoneSet, BoneSwitch, Deformer, DeformerKind, IkConstraint, Inherit, Model,
+    PhysicsGroup, PhysicsInput, PhysicsIo, PhysicsNode, PhysicsOutput, PhysicsRange, PhysicsRig,
     RotationData, Skin,
 };
 
@@ -1169,6 +1170,322 @@ pub fn set_ik_stretch(model: &mut Model, ik: usize, stretch: bool, compress: boo
     }
 }
 
+/// Why a chain could not be given physics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainPhysicsError {
+    /// The bones are not one chain of bones.
+    NotChain,
+    /// A bone of the chain is bent by an IK constraint, which would win.
+    HasIk,
+    /// A parameter or its keys could not be made.
+    Keys,
+}
+
+/// What [`add_chain_physics`] made.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainPhysics {
+    /// Index of the new group in the physics rig.
+    pub group: usize,
+    /// The new parameter of each bone, the chain's root first.
+    pub params: Vec<usize>,
+    /// How many inputs the group got; with none the chain hangs still until
+    /// some are set.
+    pub inputs: usize,
+    /// The up and down group, when one was asked for.
+    pub vertical: Option<ChainVertical>,
+}
+
+/// The up and down half of [`add_chain_physics`]: one more group and two
+/// parameters for the whole chain.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainVertical {
+    pub group: usize,
+    /// Curls the chain: each bone turns the same way, the tip the most.
+    pub curl: usize,
+    /// Stretches and squashes the chain along its length, keyed on its
+    /// root bone, whose stretch the bones under it follow.
+    pub bounce: usize,
+    pub inputs: usize,
+}
+
+/// What an up and down group listens to when the model has them.
+const CHAIN_INPUTS_Y: [(&str, PhysicsIo, f32); 2] =
+    [("ParamAngleY", PhysicsIo::X, 60.0), ("ParamBodyAngleY", PhysicsIo::X, 40.0)];
+
+/// How far a bone stretches or squashes at the ends of the bounce
+/// parameter, as a share of its length.
+const BOUNCE: f32 = 0.1;
+
+/// A parameter id nothing has yet: `base`, or `base_2` and up.
+fn free_param_id(model: &Model, base: &str) -> String {
+    let mut id = base.to_string();
+    let mut n = 2;
+    while model.parameters.iter().any(|p| p.id == id) {
+        id = format!("{base}_{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Key `bone` on `param` at `keys` (three of them, a new axis) and hand
+/// each keyform and which of the three keys it sits on to `shape`. The new
+/// axis varies slowest, so each third of the keyforms is the old pose.
+fn key_bone_thirds(
+    model: &mut Model,
+    bone: usize,
+    param: usize,
+    keys: [f32; 3],
+    mut shape: impl FnMut(&mut BoneData, usize, usize),
+) -> bool {
+    if !edit::add_keys(model, edit::Target::Deformer(bone), param, &keys) {
+        return false;
+    }
+    let Some(DeformerKind::Bone(b)) = model.deformers.get_mut(bone).map(|d| &mut d.kind) else {
+        return false;
+    };
+    let total = b.rotation.angles.len();
+    let each = total / 3;
+    if each == 0 || each * 3 != total {
+        return false;
+    }
+    for kf in 0..total {
+        shape(b, kf, kf / each);
+    }
+    true
+}
+
+/// The head and body parameters a new chain listens to when the model has
+/// them: id, what is read, weight in percent.
+const CHAIN_INPUTS: [(&str, PhysicsIo, f32); 4] = [
+    ("ParamAngleX", PhysicsIo::X, 60.0),
+    ("ParamAngleZ", PhysicsIo::Angle, 60.0),
+    ("ParamBodyAngleX", PhysicsIo::X, 40.0),
+    ("ParamBodyAngleZ", PhysicsIo::Angle, 40.0),
+];
+
+/// Make a chain of bones swing as one pendulum. Each bone gets a parameter
+/// of its own (`-swing` to `swing` degrees, three keys) that turns it by
+/// its value on top of the pose it has, and one new physics group gets a
+/// pendulum stage per bone whose bend writes that parameter. Only
+/// parameters and a physics group are made, so the result exports and runs
+/// like any other physics.
+///
+/// With `vertical`, a second group makes the chain answer the head going
+/// up and down, through two parameters shared by the whole chain: one
+/// curls it (each bone turns the same way, the tip by `swing` and the
+/// others by less) and one stretches and squashes the chain a little.
+///
+/// `chain` is the bones in any order; `name` names the group.
+pub fn add_chain_physics(
+    model: &mut Model,
+    chain: &[usize],
+    swing: f32,
+    name: &str,
+    vertical: bool,
+) -> Result<ChainPhysics, ChainPhysicsError> {
+    if chain.is_empty() || !chain.iter().all(|&b| is_bone(model, b)) {
+        return Err(ChainPhysicsError::NotChain);
+    }
+    let ordered = as_chain(model, chain).ok_or(ChainPhysicsError::NotChain)?;
+    if model.ik.iter().any(|c| c.bones.iter().any(|&b| ordered.contains(&(b as usize)))) {
+        return Err(ChainPhysicsError::HasIk);
+    }
+    let swing = if swing.is_finite() { swing.abs().clamp(1.0, 180.0) } else { 30.0 };
+    let mut next = model.clone();
+    let mut params = Vec::with_capacity(ordered.len());
+    let mut outputs = Vec::with_capacity(ordered.len());
+    let mut nodes = vec![PhysicsNode {
+        x: 0.0,
+        y: 0.0,
+        mobility: 1.0,
+        delay: 1.0,
+        acceleration: 1.0,
+        radius: 0.0,
+    }];
+    // stage lengths follow the bones', the longest being 10
+    let lengths: Vec<f32> = ordered
+        .iter()
+        .map(|&b| match next.deformers.get(b).map(|d| &d.kind) {
+            Some(DeformerKind::Bone(bone)) => bone.length.abs(),
+            _ => 0.0,
+        })
+        .collect();
+    let longest = lengths.iter().copied().fold(0.0_f32, f32::max);
+    for (stage, &bone) in ordered.iter().enumerate() {
+        let stem: String = next
+            .deformers
+            .get(bone)
+            .map(|d| {
+                d.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+            })
+            .unwrap_or_default();
+        let id = free_param_id(&next, &format!("ParamPhys{stem}"));
+        let param = edit::create_parameter(&mut next, id.clone(), -swing, 0.0, swing)
+            .ok_or(ChainPhysicsError::Keys)?;
+        let turned = key_bone_thirds(&mut next, bone, param, [-swing, 0.0, swing], |b, kf, key| {
+            if let Some(a) = b.rotation.angles.get_mut(kf) {
+                *a += [-swing, 0.0, swing].get(key).copied().unwrap_or(0.0);
+            }
+        });
+        if !turned {
+            return Err(ChainPhysicsError::Keys);
+        }
+        let len = match lengths.get(stage) {
+            Some(&l) if longest > 1e-6 && l > 1e-6 => (l / longest * 10.0).max(1.0),
+            _ => 10.0,
+        };
+        nodes.push(PhysicsNode {
+            x: 0.0,
+            y: len,
+            mobility: 0.95,
+            delay: 0.8,
+            acceleration: 1.12,
+            radius: len,
+        });
+        outputs.push(PhysicsOutput {
+            param: id,
+            vertex: stage as u32 + 1,
+            // the bend comes in radians: the parameter is in degrees
+            scale: 180.0 / std::f32::consts::PI,
+            weight: 100.0,
+            kind: PhysicsIo::Angle,
+            reflect: false,
+        });
+        params.push(param);
+    }
+    let inputs: Vec<PhysicsInput> = CHAIN_INPUTS
+        .iter()
+        .filter(|(id, ..)| next.parameters.iter().any(|p| p.id == *id))
+        .map(|&(id, kind, weight)| PhysicsInput { param: id.into(), weight, kind, reflect: false })
+        .collect();
+    // up and down: two parameters for the whole chain
+    let range = PhysicsRange { min: -10.0, default: 0.0, max: 10.0 };
+    let deg = 180.0 / std::f32::consts::PI;
+    let mut up_down = None;
+    if vertical {
+        let stem: String = ordered
+            .first()
+            .and_then(|&b| next.deformers.get(b))
+            .map(|d| {
+                d.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect()
+            })
+            .unwrap_or_default();
+        let curl_id = free_param_id(&next, &format!("ParamPhys{stem}Curl"));
+        let curl = edit::create_parameter(&mut next, curl_id.clone(), -swing, 0.0, swing)
+            .ok_or(ChainPhysicsError::Keys)?;
+        let bounce_id = free_param_id(&next, &format!("ParamPhys{stem}Bounce"));
+        let bounce = edit::create_parameter(&mut next, bounce_id.clone(), -1.0, 0.0, 1.0)
+            .ok_or(ChainPhysicsError::Keys)?;
+        let count = ordered.len() as f32;
+        for (stage, &bone) in ordered.iter().enumerate() {
+            // the tip turns the whole swing, the bones above it less
+            let share = (stage as f32 + 1.0) / count;
+            let curled =
+                key_bone_thirds(&mut next, bone, curl, [-swing, 0.0, swing], |b, kf, key| {
+                    if let Some(a) = b.rotation.angles.get_mut(kf) {
+                        *a += [-swing, 0.0, swing].get(key).copied().unwrap_or(0.0) * share;
+                    }
+                });
+            // children take the root's stretch with its frame, so keying
+            // it on the root alone stretches every bone the same
+            let bounced = curled
+                && (stage > 0
+                    || key_bone_thirds(&mut next, bone, bounce, [-1.0, 0.0, 1.0], |b, kf, key| {
+                        // a bone with no y scale of its own scales as its x axis
+                        if b.scales_y.len() != b.rotation.scales.len() {
+                            b.scales_y = b.rotation.scales.clone();
+                        }
+                        if let Some(y) = b.scales_y.get_mut(kf) {
+                            *y *= 1.0 + [-BOUNCE, 0.0, BOUNCE].get(key).copied().unwrap_or(0.0);
+                        }
+                    }));
+            if !bounced {
+                return Err(ChainPhysicsError::Keys);
+            }
+        }
+        let stage = |y: f32| PhysicsNode {
+            x: 0.0,
+            y,
+            mobility: 0.95,
+            delay: 0.8,
+            acceleration: 1.12,
+            radius: y,
+        };
+        let out = |param: String, vertex: u32, scale: f32| PhysicsOutput {
+            param,
+            vertex,
+            scale,
+            weight: 100.0,
+            kind: PhysicsIo::Angle,
+            reflect: false,
+        };
+        let inputs_y: Vec<PhysicsInput> = CHAIN_INPUTS_Y
+            .iter()
+            .filter(|(id, ..)| next.parameters.iter().any(|p| p.id == *id))
+            .map(|&(id, kind, weight)| PhysicsInput {
+                param: id.into(),
+                weight,
+                kind,
+                reflect: false,
+            })
+            .collect();
+        let anchor = PhysicsNode {
+            x: 0.0,
+            y: 0.0,
+            mobility: 1.0,
+            delay: 1.0,
+            acceleration: 1.0,
+            radius: 0.0,
+        };
+        up_down = Some((
+            curl,
+            bounce,
+            inputs_y,
+            // the bounce parameter is whole at a bend of `swing` degrees
+            vec![out(curl_id, 1, deg), out(bounce_id, 2, deg / swing)],
+            vec![anchor, stage(10.0), stage(6.0)],
+        ));
+    }
+    let rig =
+        next.physics.get_or_insert_with(|| PhysicsRig { gravity_y: -1.0, ..PhysicsRig::default() });
+    let free_group = |rig: &PhysicsRig| {
+        let mut n = rig.groups.len() + 1;
+        while rig.groups.iter().any(|g| g.id == format!("PhysicsSetting{n}")) {
+            n += 1;
+        }
+        n
+    };
+    let n = free_group(rig);
+    let label = if name.trim().is_empty() { format!("Group {n}") } else { name.trim().to_string() };
+    let made = inputs.len();
+    rig.groups.push(PhysicsGroup {
+        id: format!("PhysicsSetting{n}"),
+        name: label.clone(),
+        inputs,
+        outputs,
+        nodes,
+        norm_position: range,
+        norm_angle: range,
+    });
+    let group = rig.groups.len() - 1;
+    let vertical = up_down.map(|(curl, bounce, inputs, outputs, nodes)| {
+        let n = free_group(rig);
+        let made = inputs.len();
+        rig.groups.push(PhysicsGroup {
+            id: format!("PhysicsSetting{n}"),
+            name: format!("{label} Y"),
+            inputs,
+            outputs,
+            nodes,
+            norm_position: range,
+            norm_angle: range,
+        });
+        ChainVertical { group: rig.groups.len() - 1, curl, bounce, inputs: made }
+    });
+    *model = next;
+    Ok(ChainPhysics { group, params, inputs: made, vertical })
+}
+
 /// Whether every bone of `picked` lines up into one chain, each the child
 /// of another of them: Add IK then makes the target itself.
 pub fn is_chain(model: &Model, picked: &[usize]) -> bool {
@@ -1556,6 +1873,163 @@ mod tests {
             .iter()
             .map(|v| v.iter().map(|p| p.1).sum())
             .collect()
+    }
+
+    #[test]
+    fn a_chain_gets_a_pendulum_stage_and_a_parameter_per_bone() {
+        let mut m = model(
+            vec![bone("A", None, (0.0, 0.0), 2.0), bone("B", Some(0), (0.0, 2.0), 1.0)],
+            vec![mesh(None, QUAD.to_vec())],
+        );
+        m.parameters.push(param("ParamAngleX"));
+        let before = m.parameters.len();
+        let rest: Vec<f32> =
+            [0, 1].iter().map(|&b| bone_field(&m, b, 0, BoneField::Angle).unwrap()).collect();
+        // any order: the chain lines up by parent
+        let made = add_chain_physics(&mut m, &[1, 0], 30.0, "Tail", false).unwrap();
+        assert_eq!(made.params, vec![before, before + 1]);
+        assert_eq!(made.inputs, 1);
+        let g = &m.physics.as_ref().unwrap().groups[made.group];
+        assert_eq!(g.name, "Tail");
+        assert_eq!(g.nodes.len(), 3);
+        // stage lengths follow the bones': the longer bone is 10
+        assert!((g.nodes[1].y - 10.0).abs() < 1e-4 && (g.nodes[2].y - 5.0).abs() < 1e-4);
+        assert_eq!(g.outputs.iter().map(|o| o.vertex).collect::<Vec<_>>(), vec![1, 2]);
+        for (i, &b) in [0usize, 1].iter().enumerate() {
+            let p = &m.parameters[made.params[i]];
+            assert_eq!((p.min, p.default, p.max), (-30.0, 0.0, 30.0));
+            assert_eq!(g.outputs[i].param, p.id);
+            let axis = m.deformers[b].binding.axes.last().unwrap();
+            assert_eq!(
+                (axis.parameter as usize, axis.keys.clone()),
+                (made.params[i], vec![-30.0, 0.0, 30.0])
+            );
+            let at = |kf| bone_field(&m, b, kf, BoneField::Angle).unwrap() - rest[i];
+            assert!(
+                (at(0) + 30.0).abs() < 1e-4 && at(1).abs() < 1e-4 && (at(2) - 30.0).abs() < 1e-4
+            );
+        }
+        // the parameter turns the bone: its tip moves, and at rest it does not
+        let tip = |m: &Model, v: f32| {
+            let mut p = Puppet::new(m.clone());
+            p.set_value(made.params[0], v);
+            p.update();
+            bone_ends(&p, 0).unwrap().1
+        };
+        let (still, swung) = (tip(&m, 0.0), tip(&m, 30.0));
+        assert!((still.0).abs() < 1e-3 && (still.1 - 2.0).abs() < 1e-3, "{still:?}");
+        assert!((swung.0 - still.0).abs() > 0.5, "{swung:?}");
+        // and the pendulum drives it: a head turn swings both bones, then
+        // they settle back near rest
+        let head = m.parameters.iter().position(|p| p.id == "ParamAngleX").unwrap();
+        m.parameters[head].min = -30.0;
+        m.parameters[head].max = 30.0;
+        let mut p = Puppet::new(m.clone());
+        p.step_physics(0.1);
+        p.set_value(head, 30.0);
+        let mut peak = [0.0_f32; 2];
+        for _ in 0..600 {
+            p.step_physics(1.0 / 60.0);
+            for (i, &q) in made.params.iter().enumerate() {
+                peak[i] = peak[i].max(p.value(q).abs());
+            }
+        }
+        assert!(peak[0] > 1.0 && peak[1] > 1.0, "the chain never swung: {peak:?}");
+        assert!(peak.iter().all(|v| *v <= 30.0 + 1e-3), "{peak:?}");
+        let end: Vec<f32> = made.params.iter().map(|&q| p.value(q)).collect();
+        println!("peak {peak:?} end {end:?}");
+    }
+
+    #[test]
+    fn up_and_down_adds_a_group_that_curls_and_stretches_the_chain() {
+        let mut m = model(
+            vec![bone("A", None, (0.0, 0.0), 2.0), bone("B", Some(0), (0.0, 2.0), 1.0)],
+            vec![mesh(None, QUAD.to_vec())],
+        );
+        let mut head = param("ParamAngleY");
+        (head.min, head.max) = (-30.0, 30.0);
+        m.parameters.push(head);
+        let head = m.parameters.len() - 1;
+        let made = add_chain_physics(&mut m, &[0, 1], 30.0, "Hair", true).unwrap();
+        // no left and right input on this model, one up and down
+        assert_eq!(made.inputs, 0);
+        let v = made.vertical.clone().unwrap();
+        assert_eq!(v.inputs, 1);
+        let rig = m.physics.as_ref().unwrap();
+        assert_eq!(rig.groups.len(), 2);
+        let g = &rig.groups[v.group];
+        assert_eq!(g.name, "Hair Y");
+        assert_ne!(g.id, rig.groups[made.group].id);
+        assert_eq!(g.outputs.len(), 2);
+        // each bone: its own sway, then curl; the root also the bounce
+        for b in [0usize, 1] {
+            let axes: Vec<usize> =
+                m.deformers[b].binding.axes.iter().map(|a| a.parameter as usize).collect();
+            let mut want = vec![made.params[b], v.curl];
+            if b == 0 {
+                want.push(v.bounce);
+            }
+            assert_eq!(axes, want);
+            let DeformerKind::Bone(bone) = &m.deformers[b].kind else { panic!() };
+            assert_eq!(bone.rotation.angles.len(), if b == 0 { 27 } else { 9 });
+        }
+        type Ends = ((f32, f32), (f32, f32));
+        let pose = |m: &Model, p: usize, val: f32| -> (Ends, Ends) {
+            let mut pup = Puppet::new(m.clone());
+            pup.set_value(p, val);
+            pup.update();
+            (bone_ends(&pup, 0).unwrap(), bone_ends(&pup, 1).unwrap())
+        };
+        let len = |e: Ends| ((e.1.0 - e.0.0).powi(2) + (e.1.1 - e.0.1).powi(2)).sqrt();
+        let turn = |e: Ends| (e.1.0 - e.0.0).atan2(e.1.1 - e.0.1).to_degrees();
+        let rest = pose(&m, v.curl, 0.0);
+        // curl: the root turns half the swing, the tip that and its own whole
+        let curled = pose(&m, v.curl, 30.0);
+        assert!(((turn(curled.0) - turn(rest.0)).abs() - 15.0).abs() < 0.1, "{curled:?}");
+        assert!(((turn(curled.1) - turn(rest.1)).abs() - 45.0).abs() < 0.1, "{curled:?}");
+        assert!((len(curled.0) - len(rest.0)).abs() < 1e-3);
+        // bounce: both bones a tenth longer, and shorter the other way
+        let long = pose(&m, v.bounce, 1.0);
+        let short = pose(&m, v.bounce, -1.0);
+        assert!((len(long.0) / len(rest.0) - 1.1).abs() < 1e-3, "{long:?}");
+        assert!((len(short.1) / len(rest.1) - 0.9).abs() < 1e-3, "{short:?}");
+        // the head going up moves both
+        let mut p = Puppet::new(m.clone());
+        p.step_physics(0.1);
+        p.set_value(head, 30.0);
+        let mut peak = [0.0_f32; 2];
+        for _ in 0..600 {
+            p.step_physics(1.0 / 60.0);
+            peak[0] = peak[0].max(p.value(v.curl).abs());
+            peak[1] = peak[1].max(p.value(v.bounce).abs());
+        }
+        println!("curl peak {} bounce peak {}", peak[0], peak[1]);
+        assert!(peak[0] > 1.0 && peak[1] > 0.03, "{peak:?}");
+        // and the sway parameters stayed put
+        assert!(made.params.iter().all(|&q| p.value(q).abs() < 1e-3));
+    }
+
+    #[test]
+    fn a_chain_under_ik_or_not_a_chain_gets_no_physics() {
+        let mut m = model(
+            vec![
+                bone("A", None, (0.0, 0.0), 1.5),
+                bone("B", Some(0), (0.0, 1.5), 1.5),
+                bone("C", None, (3.0, 0.0), 1.0),
+            ],
+            vec![mesh(None, QUAD.to_vec())],
+        );
+        assert_eq!(
+            add_chain_physics(&mut m, &[0, 2], 30.0, "", false),
+            Err(ChainPhysicsError::NotChain)
+        );
+        add_ik_with_target(&mut m, &[0, 1]).unwrap();
+        let chain: Vec<usize> = m.ik[0].bones.iter().map(|&b| b as usize).collect();
+        assert_eq!(
+            add_chain_physics(&mut m, &chain, 30.0, "", true),
+            Err(ChainPhysicsError::HasIk)
+        );
+        assert!(m.physics.is_none());
     }
 
     #[test]
