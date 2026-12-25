@@ -82,7 +82,7 @@ with warnings as errors, every test, and the C ABI header check.
   boundary.
 - **Never lag.** The frame loop allocates nothing; allocate at load.
 - **Every word on screen is translatable.** Wrap UI text in `tr(...)` and
-  add the string to all five files in `assets/i18n` in the same pull
+  add the string to every file in `assets/i18n` in the same pull
   request.
 - **Match what is around you.** Follow the surrounding code's naming,
   comments and structure; `rustfmt` settles the formatting.

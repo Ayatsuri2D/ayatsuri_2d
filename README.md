@@ -11,7 +11,7 @@
 Bring in your layered artwork, rig it, give it physics, and export a model that
 runs in VTube Studio. On Windows, macOS and Linux.
 
-[![Latest release](https://img.shields.io/github/v/release/Ayatsuri2D/ayatsuri_2d?include_prereleases&label=download&color=e85d8a)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
+[![Latest release](https://img.shields.io/github/v/release/Ayatsuri2D/ayatsuri_2d?label=download&color=e85d8a)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
 [![CI](https://github.com/Ayatsuri2D/ayatsuri_2d/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayatsuri2D/ayatsuri_2d/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSING.md)
 [![Platforms](https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-555)](https://ayatsuri-2d.org/download/)
@@ -25,9 +25,9 @@ runs in VTube Studio. On Windows, macOS and Linux.
 </div>
 
 <p align="center">
-  <img src="docs/media/hero.png" alt="The Ayatsuri2D editor with a rigged model: the face mesh, parameter folders with 2D pads, the deformer tree and parts" width="900">
+  <img src="docs/media/hero.png" alt="The Ayatsuri2D editor with a rigged model: the face mesh rigged under a Warp deformer, parameter folders with 2D Pads, the deformer tree and the parts" width="900">
   <br>A rigged model in the editor: mesh wireframe, keyed parameters in folders, the deformer tree and parts.
-  <br>Model art by <a href="https://www.pixiv.net/users/99163365"><b>マパ*MAPA</b></a> (pixiv ID 99163365), used with permission. Thank you!
+  <br>Model art by <b>PuruPuru_San</b>, used with permission. Thank you!
 </p>
 
 ---
@@ -63,8 +63,8 @@ Live2D Inc. See [Provenance](#provenance).
 
 ## Download
 
-[![Latest version](https://img.shields.io/github/v/release/Ayatsuri2D/ayatsuri_2d?include_prereleases&label=latest&style=for-the-badge&color=e85d8a)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
-[![Release date](https://img.shields.io/github/release-date-pre/Ayatsuri2D/ayatsuri_2d?label=released&style=for-the-badge)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
+[![Latest version](https://img.shields.io/github/v/release/Ayatsuri2D/ayatsuri_2d?label=latest&style=for-the-badge&color=e85d8a)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
+[![Release date](https://img.shields.io/github/release-date/Ayatsuri2D/ayatsuri_2d?label=released&style=for-the-badge)](https://github.com/Ayatsuri2D/ayatsuri_2d/releases)
 
 Grab the latest build from the
 [**releases page**](https://github.com/Ayatsuri2D/ayatsuri_2d/releases),
@@ -110,17 +110,23 @@ then `rpm --checksig` on the file.
 | | Minimum | Recommended |
 |---|---|---|
 | **OS** | Windows 10 64-bit, macOS 11, or Linux x86_64 (glibc 2.43+, or 2.35+ with the `-compat` downloads) | same |
-| **CPU** | 2 cores, 64-bit | 4 cores or more |
-| **Memory** | 1 GB free | 2 GB or more for very large models |
+| **CPU** | 2 cores, 64-bit (one core is enough to run it) | 4 cores or more |
+| **Memory** | 1 GB free, 2 GB to import a large Cubism project | 4 GB or more |
 | **Graphics** | integrated graphics with OpenGL 3.3, Vulkan, DirectX 12 or Metal | any dedicated GPU |
 | **Disk** | 100 MB for the app, plus your models | more if you record timelapses, which grow with a model's history |
 | **Screen** | 1280×720 | 1920×1080 |
 | **Video export** | none for GIF and PNG frames | [ffmpeg](https://ffmpeg.org) for MP4, WebM and MOV: the editor and installers download it for you, no PATH setup |
 
-Measured, not guessed: a full VTuber model (356 meshes, 19,405 points,
-28,385 triangles, 229 deformers, 114 parameters) on **2 CPU cores and
-integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
-480 MB of video memory, and evaluates in under 5 ms a frame.
+Measured, not guessed, on 0.6.8 with a full VTuber model (135 meshes, 122 of them
+drawn at once with 14,584 vertices and 24,102 triangles, 176 deformers,
+55 parameters, 6 texture pages). Held to **one CPU core and
+integrated graphics** (Radeon, through OpenGL), the saved `.aom` opens in
+2.1 seconds and uses 370 MB of memory at most, about 250 MB once open, and
+100 to 150 MB of video memory. A frame takes 4 to 5 ms, so the editor keeps
+60 frames a second on that one core, using about a third of it. Importing the
+same model from its 120 MB `.cmo3` takes 3.8 seconds and peaks at 1.5 GB,
+then settles near 800 MB. More cores do not change those figures much; a
+dedicated GPU gives room for bigger textures (32768 px against 16384 px).
 
 ## Features
 
@@ -143,6 +149,10 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
   erase brush, 4-division. Points slide over the art instead of stretching it.
 - **Lasso, copy and paste points** between meshes, merging with the points
   already there so two meshes line up.
+- **Texture Atlas view**: move, scale and turn pieces, check their placement,
+  and set your own page sizes. **Import Image Layer** adds a PNG or JPEG to a
+  model, and **guide images** sit under the canvas to work over.
+- **Mirror Edit** and **Edit Mesh on several meshes** at once.
 - **Glue** to stitch overlapping meshes together, with a weight brush.
 - **Clipping masks**, picked straight on the canvas.
 
@@ -161,6 +171,21 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
   point lands exactly where you let go, even through bent warps.
 - **Deform paths**, **brush selection** with soft weights, keyed **opacity**
   for meshes and deformers, blend modes, draw order.
+- **Blend shapes** with weight limits, as in Cubism 5.0, on meshes and warps.
+- **Multiply and screen colour** per keyform, **draw order per key**, and
+  **offscreen drawing** on parts, Cubism 5.3's way.
+- **Model Template** and **3D Rotation Expression**, to start a rig from a
+  standard one instead of from nothing.
+- **Deform Brush** types and shapes, Flip, Paste Form mirrored, Revert to
+  Original, and keys on several parameters at once.
+- **Bones** (Settings > Experimental): weighted bone chains with Weight
+  Paint, automatic weights and IK, baked to warps when a model goes out as
+  `.moc3`.
+
+<p align="center">
+  <img src="docs/media/bones.png" alt="Weight Paint on a bone chain in the bangs: the weights of four bones shown as colours over the mesh, with the Tool Details and Properties panels beside it" width="860">
+</p>
+<p align="center">Model art by <b>PuruPuru_San</b>, used with permission. Thank you!</p>
 
 ### Physics and animation
 
@@ -180,6 +205,9 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
   one clock (start, trim, speed, weight, fades), with WAV, MP3, FLAC or Ogg
   sound layers and an **Audio Mixer** with a bus per audio source. Baked to
   one `motion3.json` on export.
+- **Physics presets** of your own, and **Bake Animation from Physics**.
+- **Parameter controllers** and **animation templates** in the Animation
+  workspace; copy, cut and paste keys on the Timeline.
 - **Expressions**: reads and writes `exp3.json` (Add, Multiply, Overwrite).
 - **Render**: animations, compositions and timelapses to GIF, PNG frames,
   MP4, WebM or MOV, drawn on the GPU, with the composition's sound mixed in.
@@ -189,6 +217,8 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
 - **moc3 export** in versions 3.0, 3.3, 4.0, 4.2, 5.0 and 5.3, checked against
   real Cubism exports. 5.0 is the default because VTube Studio does not open
   5.3 yet.
+- **Unity and Godot**: a Unity package (2022.3 or newer) and Godot 4 and
+  Godot 3 addons in [`sdk`](sdk), over the same runtime as the editor.
 - **Ayatsuri API**: Cubism Editor's External Application Integration API on a
   port you choose (22033 by default). Apps must be allowed before they can
   drive anything, and the API window shows connected apps and live traffic.
@@ -217,12 +247,6 @@ integrated graphics** opens in 1.6 seconds, uses 486 MB of memory and about
 **Ready for real rigging.** Ayatsuri2D is used on real models today, and it is moving fast.
 Save often, keep backups of models you care about, and please
 [report what breaks](https://github.com/Ayatsuri2D/ayatsuri_2d/issues).
-
-Not built yet:
-
-- model templates and blend shapes (blend shapes are next, in 0.6.0);
-- language bindings over the C ABI (the header is there; Unity, Godot and
-  Python wrappers are not yet).
 
 The cmo3 export is written from project files alone, without Cubism Editor
 to check against: a project it writes reads back here exactly, and the
@@ -384,26 +408,34 @@ Deliberately not uniform: the editor is **GPL-3.0**, the runtime (`core`,
 `openmoc3` is **MIT** so the format work flows back to the community it came
 from, and the C ABI is **Apache-2.0**. See [`LICENSING.md`](LICENSING.md).
 
+## Thanks
+
+- **[@Arzumify](https://github.com/Arzumify)** wrote the Nix flake.
+- **[@spoonypirate](https://github.com/spoonypirate)** made file dialogs
+  work in the Nix package.
+- **[@KNN-07](https://github.com/KNN-07)** fixed inherited clipping painting
+  over the face on export.
+- **[@seoriboi](https://github.com/seoriboi)** suggested features, reported
+  bugs and tried test builds before release.
+- Everyone who tests builds, reports what breaks and corrects translations.
+
 ## Artwork
 
-The model in the top, Mesh Edit, rigging and home screen screenshots is drawn by
+The model in the top and bones screenshots is drawn by **PuruPuru_San**. The
+model in the Mesh Edit, rigging and home screen screenshots is drawn by
 **マパ\*MAPA** ([pixiv profile](https://www.pixiv.net/users/99163365), ID
-99163365), who kindly let us use their PSD to show the editor. Thank you!
+99163365). Both kindly let us use their art to show the editor. Thank you!
 The artwork remains theirs: it is not covered by this repository's licences,
 so please don't reuse it without their permission.
 
 ## Provenance
 
-No Live2D software has been installed, no Live2D binary disassembled, and no
+No Live2D software has been installed, no Live2D binary disassembled or
+decompiled, no Live2D SDK or framework source read or ported, and no
 contributor has accepted a Live2D licence agreement. Format knowledge comes
 from Live2D's own published specifications, permissively licensed community
 work, and independent analysis of model files obtained under their creators'
 terms. See [`docs/provenance.md`](docs/provenance.md).
-
-Standing on the shoulders of
-[Sakura Motion / PurismCore](https://github.com/SakuraMotion/PurismCore) and
-[OpenL2D](https://github.com/OpenL2D/moc3ingbird), both of which corrected our
-own findings more than once.
 
 ---
 
