@@ -57,12 +57,10 @@ needs no reverse engineering at all. The `.moc3` binary is the only piece that
 does, which means the bundle exporter is mostly straightforward work sitting on
 top of one hard component.
 
-### Consequence for the schedule
+### The moc3 writer
 
-The moc3 **writer** is therefore a required deliverable, not an optional extra.
-It is currently blocked on a small number of sections whose trailing bytes are
-not zero, meaning their element size or count is still slightly wrong in our
-map. Reading is unaffected; writing cannot be correct until those are resolved.
+The moc3 **writer** is therefore a required part of export, not an optional
+extra. It writes versions 3.0, 3.3, 4.0, 4.2, 5.0 and 5.3.
 
 ## Compatibility is chosen at project creation
 
