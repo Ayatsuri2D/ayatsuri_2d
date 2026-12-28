@@ -817,6 +817,9 @@ pub struct Model {
     /// Alternative bone sets switched by a parameter (vitruvian bones).
     #[serde(default)]
     pub bone_switches: Vec<BoneSwitch>,
+    /// Mutually exclusive part groups (`pose3.json`), when the model has any.
+    #[serde(default)]
+    pub pose: Option<PoseRig>,
 }
 
 /// Several sets of bones standing in for one another (a straight arm and a
@@ -1045,4 +1048,29 @@ pub struct PhysicsRig {
     pub wind_x: f32,
     pub wind_y: f32,
     pub groups: Vec<PhysicsGroup>,
+}
+
+/// One part entry in a pose group, with linked parts that mirror its opacity.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PosePart {
+    pub id: String,
+    #[serde(default)]
+    pub link: Vec<String>,
+}
+
+/// A set of mutually exclusive parts (e.g. alternate arm poses): at most one
+/// stays fully visible, the others fade out.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoseGroup {
+    pub parts: Vec<PosePart>,
+}
+
+/// Mutually exclusive part switching (`pose3.json`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PoseRig {
+    pub fade_in_time: f32,
+    pub groups: Vec<PoseGroup>,
 }

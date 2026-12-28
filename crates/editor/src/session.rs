@@ -41,6 +41,8 @@ struct FileReferences {
     display_info: Option<String>,
     #[serde(rename = "Physics", default)]
     physics: Option<String>,
+    #[serde(rename = "Pose", default)]
+    pose: Option<String>,
     #[serde(rename = "Expressions", default)]
     expressions: Vec<ExpRef>,
     /// Motion groups: group name to its files.
@@ -1366,6 +1368,24 @@ impl Session {
                 Err(e) => warn!("physics {}: {e}", pp.display()),
             }
         }
+        // mutually exclusive part switching rides along in pose3.json
+        let pose_path = bundle.pose.clone().or_else(|| {
+            let stem = bundle.moc.file_stem()?.to_string_lossy().into_owned();
+            let sibling = bundle.moc.with_file_name(format!("{stem}.pose3.json"));
+            sibling.exists().then_some(sibling)
+        });
+        if let Some(pp) = pose_path {
+            match std::fs::read(&pp)
+                .map_err(|e| e.to_string())
+                .and_then(|b| ayatsuri_import::from_pose3(&b).map_err(|e| e.to_string()))
+            {
+                Ok(rig) => {
+                    info!("pose: {} groups from {}", rig.groups.len(), pp.display());
+                    model.pose = Some(rig);
+                }
+                Err(e) => warn!("pose {}: {e}", pp.display()),
+            }
+        }
         info!(
             "imported {}: {} parts, {} deformers, {} meshes, {} parameters, {} glues",
             bundle.moc.display(),
@@ -2070,14 +2090,17 @@ impl Session {
         for (i, v) in values.iter().enumerate() {
             puppet.set_value(i, *v);
         }
-        // keep each part's view opacity (the eye sets 0 or 1, the slider anything)
+        // keep each part's view opacity (the eye sets 0 or 1, the slider anything);
+        // pose-hidden inactive parts stay at 0.0 instead of being bumped to 0.01
+        let has_pose = puppet.has_pose();
         for (i, shown) in self.part_shown.iter().enumerate() {
             let now = part_from
                 .get(i)
                 .copied()
                 .flatten()
                 .map_or(1.0, |o| self.puppet.part_user_opacity(o));
-            puppet.set_part_opacity(i, if *shown { now.max(0.01) } else { 0.0 });
+            let opacity = if !*shown || (has_pose && now <= 0.0) { 0.0 } else { now.max(0.01) };
+            puppet.set_part_opacity(i, opacity);
         }
         for (i, shown) in self.mesh_shown.iter().enumerate() {
             puppet.set_mesh_visible(i, *shown);
@@ -2380,6 +2403,7 @@ struct Bundle {
     textures: Vec<PathBuf>,
     display_info: Option<PathBuf>,
     physics: Option<PathBuf>,
+    pose: Option<PathBuf>,
     /// Groups from the model3.json, when the bundle had one.
     groups: Option<Vec<(String, String, Vec<String>)>>,
     /// Expression files: (name, path), the listed ones first.
@@ -2406,6 +2430,7 @@ fn resolve_bundle(path: &Path) -> Result<Bundle, String> {
             textures: m.file_references.textures.iter().map(|t| dir.join(t)).collect(),
             display_info: m.file_references.display_info.map(|d| dir.join(d)),
             physics: m.file_references.physics.map(|d| dir.join(d)),
+            pose: m.file_references.pose.map(|d| dir.join(d)),
             groups: Some(m.groups.into_iter().map(|g| (g.target, g.name, g.ids)).collect()),
             expressions: find_expressions(
                 dir,
@@ -2457,6 +2482,7 @@ fn resolve_bundle(path: &Path) -> Result<Bundle, String> {
         textures: Vec::new(),
         display_info: None,
         physics: None,
+        pose: None,
         groups: None,
         expressions: find_expressions(dir, Vec::new()),
         motions: find_beside(dir, Vec::new(), ".motion3.json")

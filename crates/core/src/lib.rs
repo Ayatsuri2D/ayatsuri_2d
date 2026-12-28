@@ -32,6 +32,7 @@ pub mod palette;
 pub mod paramctrl;
 pub mod physics;
 pub mod physics_bake;
+pub mod pose;
 pub mod rotate3d;
 pub mod shapes;
 pub mod skin;
@@ -137,6 +138,8 @@ pub struct Puppet {
     shape_corners: Vec<blend::Corner>,
     /// The pendulum rig's live state, when the model carries one.
     physics: Option<physics::Physics>,
+    /// Mutually exclusive part switching (`pose3.json`), when present.
+    pose: Option<pose::Pose>,
     /// Work skipped when nothing changed. Each deformer and mesh remembers
     /// the keyform weights its geometry was last made from; when they match
     /// this frame's bit for bit, its parent did not move and the cache is
@@ -465,9 +468,13 @@ impl Puppet {
             base_scratch: vec![0.0; max_grid.max(max_mesh).max(3)],
             shape_corners: Vec::with_capacity(max_corners),
             physics: physics::Physics::new(&model),
+            pose: pose::Pose::new(&model),
             model,
             id: next_puppet_id(),
         };
+        if let Some(pose) = &mut puppet.pose {
+            pose.init(&mut puppet.part_user_opacity);
+        }
         // every bone at rest: the deformers once at the defaults
         puppet.resolve_params();
         puppet.update_parts();
@@ -600,6 +607,21 @@ impl Puppet {
 
     pub fn has_physics(&self) -> bool {
         self.physics.is_some()
+    }
+
+    pub fn has_pose(&self) -> bool {
+        self.pose.is_some()
+    }
+
+    /// Advance mutually exclusive pose fading by `dt` seconds. Returns true
+    /// when any part opacity changed; updates part state immediately.
+    pub fn step_pose(&mut self, dt: f32) -> bool {
+        let Some(pose) = &mut self.pose else { return false };
+        let changed = pose.step(dt, &mut self.part_user_opacity);
+        if changed {
+            self.update_parts();
+        }
+        changed
     }
 
     /// Advance the pendulum rig by `dt` seconds and write its outputs into
@@ -2362,6 +2384,7 @@ mod tests {
             clip_groups: Vec::new(),
             ik: Vec::new(),
             bone_switches: Vec::new(),
+            pose: None,
         }
     }
 
