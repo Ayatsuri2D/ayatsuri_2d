@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+### Added
+- **Support for `pose3.json` part groups.** Models referencing a
+  `.pose3.json` file (in `.model3.json` or beside the `.moc3`) now keep
+  mutually exclusive parts such as alternate arms from showing at the same
+  time, cross-fade linked parts during animation playback, and carry the
+  pose file through `.aom` saves and `.moc3` bundle exports.
+
+### Fixed
+- **Physics jitter at variable or high frame rates.** Fixed-rate physics
+  substeps now interpolate inputs across the render frame instead of
+  feeding the latest uninterpolated position into every substep, removing
+  high-frequency vibration on hair, ribbons and cloth at non-60 Hz frame
+  rates.
+- **Multi-node `physics3.json` chain lengths.** Imported `physics3.json`
+  vertex positions are now converted from cumulative positions to relative
+  segment offsets (and back on export), so multi-segment chains keep
+  their authored length.
+
 ## 0.6.6 (2026-12-21)
 ### Added
 - **New IK, Spine style.** Pick the bones of one chain (any order) and
