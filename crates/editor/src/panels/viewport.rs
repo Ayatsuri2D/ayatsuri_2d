@@ -646,7 +646,7 @@ impl EditorUi {
         }
         let ctrl_click = !eyedropping && self.pc_canvas(ui, &cx);
         let bone_click = self.bones_layer(ui, &cx, eyedropping);
-        self.arrow_picks(ui, &cx, eyedropping, bone_click || ctrl_click);
+        self.arrow_hover(ui, &cx, eyedropping, bone_click || ctrl_click);
         let Some(s) = &mut self.session else { return };
 
         // picking clipping masks: say so on the canvas, Esc or another tool ends it
@@ -864,6 +864,7 @@ impl EditorUi {
         }
 
         self.selection_overlays(ui, &cx);
+        self.arrow_click(ui, &cx, eyedropping, bone_click || ctrl_click);
         let Some(s) = &mut self.session else { return };
 
         if self.tool != Tool::DeformBrush
@@ -1578,8 +1579,8 @@ impl EditorUi {
         bone_click
     }
 
-    /// The arrow tool on the canvas: picking meshes and deformers under the pointer, the lasso, and the right-click layer list.
-    fn arrow_picks(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
+    /// The arrow tool's hover preview under the pointer (drawn beneath selection overlays).
+    fn arrow_hover(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
         let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
         let Some(s) = &mut self.session else {
@@ -1629,6 +1630,29 @@ impl EditorUi {
                     vp.line_segment([s2, s0], stroke);
                 }
             }
+        }
+    }
+
+    /// The arrow tool's click picking: runs after `selection_overlays` so
+    /// `self.pts.on_handle` reflects the current frame's points, Bezier anchors
+    /// and deformer handles rather than the previous frame's.
+    fn arrow_click(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
+        let Scene { c, origin, scale, space, resp, .. } = *cx;
+        let Some(s) = &mut self.session else {
+            return;
+        };
+        if self.tool == Tool::Arrow
+            && !space
+            && self.mesh_edit.is_none()
+            && !eyedropping
+            && !bone_click
+        {
+            let unit_of = |ptr: Pos2| {
+                (
+                    ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit,
+                    ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit,
+                )
+            };
             // a click on the selected object's points or box handles belongs
             // to editing, not to picking the mesh underneath; a click on the
             // box body picks, so another mesh inside it is one click away
@@ -1637,6 +1661,7 @@ impl EditorUi {
                 && (!self.pts.on_handle || ctrl_now)
                 && let Some(ptr) = resp.interact_pointer_pos()
             {
+                ui.ctx().request_repaint();
                 let (ux, uy) = unit_of(ptr);
                 let (alt, add) =
                     ui.ctx().input(|i| (i.modifiers.alt, i.modifiers.shift || i.modifiers.command));
@@ -1822,6 +1847,7 @@ impl EditorUi {
         };
         // overlays for whatever is selected
         let mut warp_hot = false;
+        let mut on_handle = false;
         let mut group_live = false;
         let many_bones = self.prefs.bones_on() && self.mesh_edit.is_none() && {
             let group = def_group(self.selected, &self.def_pick);
@@ -1884,7 +1910,11 @@ impl EditorUi {
                         point_edit::mirror_moves(m, &pts, ax, mirror_tol);
                     }
                     warp_hot |= self.pts.hot;
+                    on_handle |= self.pts.on_handle;
                     grab_hot = out.hover_grab;
+                    if let Some(icon) = point_edit::cursor_for(&self.pts, grab_hot) {
+                        ui.ctx().set_cursor_icon(icon);
+                    }
                     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.pts.picked.clear();
                     }
@@ -2170,6 +2200,7 @@ impl EditorUi {
                         }
                         if near_cp.is_some() || path_busy {
                             warp_hot = true;
+                            on_handle = true;
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                     }
@@ -2200,6 +2231,7 @@ impl EditorUi {
                             }
                         }
                         warp_hot |= self.pts.hot;
+                        on_handle |= self.pts.on_handle;
                         grab_hot = out.hover_grab;
                         hover_pt = out.hover;
                         if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -2355,8 +2387,8 @@ impl EditorUi {
                                 ),
                             }
                         }
-                        if hover_pt.is_some() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        if let Some(icon) = point_edit::cursor_for(&self.pts, grab_hot) {
+                            ui.ctx().set_cursor_icon(icon);
                         }
                     }
                     let (tris, _) = gidx.as_chunks::<3>();
@@ -2476,7 +2508,11 @@ impl EditorUi {
                         point_edit::mirror_moves(m, &pts, ax, mirror_tol);
                     }
                     warp_hot |= self.pts.hot;
+                    on_handle |= self.pts.on_handle;
                     grab_hot = out.hover_grab;
+                    if let Some(icon) = point_edit::cursor_for(&self.pts, grab_hot) {
+                        ui.ctx().set_cursor_icon(icon);
+                    }
                     if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                         self.pts.picked.clear();
                     }
@@ -2715,7 +2751,13 @@ impl EditorUi {
                         };
                         let net_s: Vec<Pos2> = lat.net.iter().map(|&(x, y)| to_scr(x, y)).collect();
                         // a drag decides its grab where the button went down
-                        let probe = if inp.drag_started { inp.origin.or(inp.ptr) } else { inp.ptr };
+                        let probe = if inp.drag_started {
+                            inp.origin.or(inp.ptr)
+                        } else if inp.clicked {
+                            inp.press.or(inp.ptr)
+                        } else {
+                            inp.ptr
+                        };
                         bez_hover = probe.and_then(|p| {
                             net_s
                                 .iter()
@@ -2808,7 +2850,11 @@ impl EditorUi {
                         bez = Some((lat, net_now));
                     }
                     if bez_hover.is_some() || bez_busy {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        ui.ctx().set_cursor_icon(if bez_busy {
+                            egui::CursorIcon::Grabbing
+                        } else {
+                            egui::CursorIcon::PointingHand
+                        });
                     }
                     if editable && !bez_busy && bez_hover.is_none() {
                         self.pts.bind((2, di));
@@ -2838,6 +2884,7 @@ impl EditorUi {
                             point_edit::mirror_moves(m, &screen_pts, ax, mirror_tol);
                         }
                         warp_hot = self.pts.hot;
+                        on_handle |= self.pts.on_handle;
                         if let Some(m) = out.commit {
                             warp_commit =
                                 Some(m.into_iter().map(|(gi, d)| (gi, d.x, d.y)).collect());
@@ -2848,11 +2895,14 @@ impl EditorUi {
                         if ui.ctx().input(|i| i.key_pressed(egui::Key::Escape)) {
                             self.pts.picked.clear();
                         }
-                        if hover_pt.is_some() {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        if let Some(icon) = point_edit::cursor_for(&self.pts, grab_hot) {
+                            ui.ctx().set_cursor_icon(icon);
                         }
                     }
-                    warp_hot |= bez_hover.is_some() || bez_busy;
+                    if bez_hover.is_some() || bez_busy {
+                        warp_hot = true;
+                        on_handle = true;
+                    }
                     // live preview: whatever the warp holds follows the drag;
                     // put back before the real edit below
                     let point_drag = self
@@ -3586,6 +3636,10 @@ impl EditorUi {
                                 }
                             }
                         }
+                        if near_origin || near_tip || near_ring || self.rot_drag.is_some() {
+                            warp_hot = true;
+                            on_handle = true;
+                        }
                         if near_origin || near_tip {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         } else if near_ring {
@@ -3625,9 +3679,7 @@ impl EditorUi {
             s.dirty = true;
         }
         self.pts.hot = warp_hot;
-        if !warp_hot {
-            self.pts.on_handle = false;
-        }
+        self.pts.on_handle = on_handle;
     }
 
     /// The Deform Brush: push, expand or (on a warp) smooth the points
