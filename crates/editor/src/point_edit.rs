@@ -6,7 +6,7 @@
 // 15 degrees). Everything here is screen space; callers turn the final
 // offsets into model edits.
 
-use egui::{Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 /// What a drag grabbed.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -186,6 +186,29 @@ pub fn xform(d: &PtDrag, shift: bool, alt: bool) -> Xform {
             let (s, co) = ang.sin_cos();
             Xform { o: c, m: [co, -s, s, co], t: Vec2::ZERO }
         }
+    }
+}
+
+/// Cursor icon for a box/point handle while hovering or dragging.
+pub fn cursor_for(st: &PointState, hover: Option<Grab>) -> Option<CursorIcon> {
+    let scale_icon = |hx: i8, hy: i8| match (hx, hy) {
+        (0, _) => CursorIcon::ResizeVertical,
+        (_, 0) => CursorIcon::ResizeHorizontal,
+        (x, y) if x == y => CursorIcon::ResizeNwSe,
+        _ => CursorIcon::ResizeNeSw,
+    };
+    if let Some(d) = &st.drag {
+        return match d.grab {
+            Grab::Scale { hx, hy } => Some(scale_icon(hx, hy)),
+            Grab::Rotate | Grab::Point | Grab::Move => Some(CursorIcon::Grabbing),
+            Grab::Marquee => None,
+        };
+    }
+    match hover {
+        Some(Grab::Scale { hx, hy }) => Some(scale_icon(hx, hy)),
+        Some(Grab::Rotate) => Some(CursorIcon::Grab),
+        Some(Grab::Point) => Some(CursorIcon::PointingHand),
+        Some(Grab::Move | Grab::Marquee) | None => None,
     }
 }
 
@@ -869,6 +892,50 @@ mod tests {
         // on a point
         point_tool(&mut st, &hover(pos2(1.0, 1.0)), &mut pts, &opts);
         assert!(st.hot && st.on_handle);
+        // on a box scale dot
+        point_tool(&mut st, &hover(pos2(50.0, 0.0)), &mut pts, &opts);
+        assert!(st.hot && st.on_handle);
+        // on the outer rotation band
+        point_tool(&mut st, &hover(pos2(50.0, -8.0)), &mut pts, &opts);
+        assert!(st.hot && st.on_handle);
+    }
+
+    #[test]
+    fn cursor_reflects_scale_rotate_and_point_handles() {
+        let mut st = PointState::default();
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: -1, hy: -1 })),
+            Some(CursorIcon::ResizeNwSe)
+        );
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: 1, hy: 1 })),
+            Some(CursorIcon::ResizeNwSe)
+        );
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: 1, hy: -1 })),
+            Some(CursorIcon::ResizeNeSw)
+        );
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: -1, hy: 1 })),
+            Some(CursorIcon::ResizeNeSw)
+        );
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: 0, hy: -1 })),
+            Some(CursorIcon::ResizeVertical)
+        );
+        assert_eq!(
+            cursor_for(&st, Some(Grab::Scale { hx: 1, hy: 0 })),
+            Some(CursorIcon::ResizeHorizontal)
+        );
+        assert_eq!(cursor_for(&st, Some(Grab::Rotate)), Some(CursorIcon::Grab));
+        assert_eq!(cursor_for(&st, Some(Grab::Point)), Some(CursorIcon::PointingHand));
+        assert_eq!(cursor_for(&st, Some(Grab::Move)), None);
+        assert_eq!(cursor_for(&st, None), None);
+        // active drag overrides hover
+        st.drag = Some(drag(Grab::Rotate, pos2(0.0, 0.0), pos2(10.0, 0.0)));
+        assert_eq!(cursor_for(&st, None), Some(CursorIcon::Grabbing));
+        st.drag = Some(drag(Grab::Scale { hx: 1, hy: -1 }, pos2(0.0, 0.0), pos2(10.0, 0.0)));
+        assert_eq!(cursor_for(&st, None), Some(CursorIcon::ResizeNeSw));
     }
 
     #[test]
