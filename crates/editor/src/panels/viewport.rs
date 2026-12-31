@@ -646,7 +646,7 @@ impl EditorUi {
         }
         let ctrl_click = !eyedropping && self.pc_canvas(ui, &cx);
         let bone_click = self.bones_layer(ui, &cx, eyedropping);
-        self.arrow_hover(ui, &cx, eyedropping, bone_click || ctrl_click);
+        self.arrow_picks(ui, &cx, eyedropping, bone_click || ctrl_click);
         let Some(s) = &mut self.session else { return };
 
         // picking clipping masks: say so on the canvas, Esc or another tool ends it
@@ -864,7 +864,6 @@ impl EditorUi {
         }
 
         self.selection_overlays(ui, &cx);
-        self.arrow_click(ui, &cx, eyedropping, bone_click || ctrl_click);
         let Some(s) = &mut self.session else { return };
 
         if self.tool != Tool::DeformBrush
@@ -1579,8 +1578,8 @@ impl EditorUi {
         bone_click
     }
 
-    /// The arrow tool's hover preview under the pointer (drawn beneath selection overlays).
-    fn arrow_hover(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
+    /// The arrow tool on the canvas: picking meshes and deformers under the pointer, the lasso, and the right-click layer list.
+    fn arrow_picks(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
         let Scene { c, origin, scale, space, resp, vp, .. } = *cx;
         let to_screen = |x: f32, y: f32| cx.to_screen(x, y);
         let Some(s) = &mut self.session else {
@@ -1630,29 +1629,6 @@ impl EditorUi {
                     vp.line_segment([s2, s0], stroke);
                 }
             }
-        }
-    }
-
-    /// The arrow tool's click picking: runs after `selection_overlays` so
-    /// `self.pts.on_handle` reflects the current frame's points, Bezier anchors
-    /// and deformer handles rather than the previous frame's.
-    fn arrow_click(&mut self, ui: &mut Ui, cx: &Scene, eyedropping: bool, bone_click: bool) {
-        let Scene { c, origin, scale, space, resp, .. } = *cx;
-        let Some(s) = &mut self.session else {
-            return;
-        };
-        if self.tool == Tool::Arrow
-            && !space
-            && self.mesh_edit.is_none()
-            && !eyedropping
-            && !bone_click
-        {
-            let unit_of = |ptr: Pos2| {
-                (
-                    ((ptr.x - origin.x) / scale - c.origin_x) / c.pixels_per_unit,
-                    ((ptr.y - origin.y) / scale - c.origin_y) / c.pixels_per_unit,
-                )
-            };
             // a click on the selected object's points or box handles belongs
             // to editing, not to picking the mesh underneath; a click on the
             // box body picks, so another mesh inside it is one click away
@@ -1661,7 +1637,6 @@ impl EditorUi {
                 && (!self.pts.on_handle || ctrl_now)
                 && let Some(ptr) = resp.interact_pointer_pos()
             {
-                ui.ctx().request_repaint();
                 let (ux, uy) = unit_of(ptr);
                 let (alt, add) =
                     ui.ctx().input(|i| (i.modifiers.alt, i.modifiers.shift || i.modifiers.command));
@@ -2751,13 +2726,7 @@ impl EditorUi {
                         };
                         let net_s: Vec<Pos2> = lat.net.iter().map(|&(x, y)| to_scr(x, y)).collect();
                         // a drag decides its grab where the button went down
-                        let probe = if inp.drag_started {
-                            inp.origin.or(inp.ptr)
-                        } else if inp.clicked {
-                            inp.press.or(inp.ptr)
-                        } else {
-                            inp.ptr
-                        };
+                        let probe = if inp.drag_started { inp.origin.or(inp.ptr) } else { inp.ptr };
                         bez_hover = probe.and_then(|p| {
                             net_s
                                 .iter()
@@ -3637,7 +3606,6 @@ impl EditorUi {
                             }
                         }
                         if near_origin || near_tip || near_ring || self.rot_drag.is_some() {
-                            warp_hot = true;
                             on_handle = true;
                         }
                         if near_origin || near_tip {
@@ -6493,5 +6461,248 @@ impl EditorUi {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, Canvas, Deformer, DeformerKind, RotationData, WarpData,
+    };
+
+    fn quad_mesh(id: &str, draw_order: f32) -> ArtMesh {
+        ArtMesh {
+            id: id.into(),
+            parent_part: None,
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Default::default(),
+            vertex_count: 4,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            masks: vec![],
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![draw_order],
+            positions: vec![-0.8, -0.8, 0.8, -0.8, 0.8, 0.8, -0.8, 0.8],
+            blend_shapes: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        }
+    }
+
+    fn warp_deformer(id: &str) -> Deformer {
+        let mut positions = Vec::with_capacity(9 * 2);
+        for r in 0..3 {
+            let y = -0.5 + 0.5 * r as f32;
+            for c in 0..3 {
+                let x = -0.5 + 0.5 * c as f32;
+                positions.extend_from_slice(&[x, y]);
+            }
+        }
+        Deformer {
+            id: id.into(),
+            parent_part: None,
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            kind: DeformerKind::Warp(WarpData {
+                rows: 2,
+                cols: 2,
+                quad: true,
+                opacities: vec![1.0],
+                positions,
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        }
+    }
+
+    fn rotation_deformer(id: &str) -> Deformer {
+        Deformer {
+            id: id.into(),
+            parent_part: None,
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0],
+                angles: vec![0.0],
+                origins_x: vec![0.0],
+                origins_y: vec![0.0],
+                scales: vec![1.0],
+                reflect_x: vec![false],
+                reflect_y: vec![false],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        }
+    }
+
+    fn canvas() -> Canvas {
+        Canvas {
+            width: 400.0,
+            height: 400.0,
+            pixels_per_unit: 200.0,
+            origin_x: 200.0,
+            origin_y: 200.0,
+        }
+    }
+
+    fn editor_with(model: Model) -> (egui::Context, EditorUi) {
+        let ctx = egui::Context::default();
+        let s = Session::create(&ctx, "t".into(), String::new(), model).unwrap();
+        let mut ed = EditorUi::new();
+        ed.gpu = false;
+        ed.tool = Tool::Arrow;
+        ed.session = Some(s);
+        (ctx, ed)
+    }
+
+    fn screen_of(ed: &EditorUi, rect: Rect, x: f32, y: f32) -> Pos2 {
+        let c = ed.session.as_ref().unwrap().puppet.model().canvas;
+        let view = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - 26.0));
+        let (origin, scale) = view_origin_scale(view, c, ed.view_zoom, ed.view_pan);
+        pos2(
+            origin.x + (c.origin_x + x * c.pixels_per_unit) * scale,
+            origin.y + (c.origin_y + y * c.pixels_per_unit) * scale,
+        )
+    }
+
+    fn run_frame(
+        ctx: &egui::Context,
+        ed: &mut EditorUi,
+        rect: Rect,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) {
+        *time += 0.016;
+        let input = egui::RawInput {
+            screen_rect: Some(rect),
+            time: Some(*time),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ed.viewport(ui, rect);
+            });
+        });
+        out.textures_delta.clear();
+    }
+
+    fn click_at(ctx: &egui::Context, ed: &mut EditorUi, rect: Rect, time: &mut f64, pos: Pos2) {
+        run_frame(ctx, ed, rect, time, vec![egui::Event::PointerMoved(pos)]);
+        run_frame(
+            ctx,
+            ed,
+            rect,
+            time,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        run_frame(
+            ctx,
+            ed,
+            rect,
+            time,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn bezier_anchor_click_does_not_click_through_to_mesh() {
+        let mut model = Model::new();
+        model.canvas = canvas();
+        model.art_meshes.push(quad_mesh("Body", 500.0));
+        model.deformers.push(warp_deformer("Warp"));
+        let (ctx, mut ed) = editor_with(model);
+        ed.selected = Some(Sel::Deformer(0));
+        ed.warp_bezier = true;
+
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 426.0));
+        let mut time = 0.0;
+
+        // Top-left Bezier corner anchor at (-0.5, -0.5)
+        let anchor = screen_of(&ed, rect, -0.5, -0.5);
+        click_at(&ctx, &mut ed, rect, &mut time, anchor);
+        assert_eq!(ed.selected, Some(Sel::Deformer(0)));
+
+        // Interior point away from anchors and Bezier handles picks the mesh immediately
+        let interior = screen_of(&ed, rect, 0.15, 0.15);
+        click_at(&ctx, &mut ed, rect, &mut time, interior);
+        assert_eq!(ed.selected, Some(Sel::Mesh(0)));
+    }
+
+    #[test]
+    fn rotation_handles_block_click_through_without_setting_pts_hot() {
+        let mut model = Model::new();
+        model.canvas = canvas();
+        model.art_meshes.push(quad_mesh("Body", 500.0));
+        model.deformers.push(rotation_deformer("Rot"));
+        let (ctx, mut ed) = editor_with(model);
+        ed.selected = Some(Sel::Deformer(0));
+
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 426.0));
+        let mut time = 0.0;
+        let o = screen_of(&ed, rect, 0.0, 0.0);
+        let tip = o + vec2(0.0, -26.0);
+        let ring = o + vec2(ROT_RING, 0.0);
+
+        for handle in [o, tip, ring] {
+            click_at(&ctx, &mut ed, rect, &mut time, handle);
+            assert_eq!(ed.selected, Some(Sel::Deformer(0)));
+            assert!(!ed.pts.hot);
+        }
+
+        // Clicking the underlying mesh away from origin/tip/ring picks it
+        click_at(&ctx, &mut ed, rect, &mut time, o + vec2(50.0, 0.0));
+        assert_eq!(ed.selected, Some(Sel::Mesh(0)));
+    }
+
+    #[test]
+    fn deform_path_point_click_does_not_click_through_to_mesh() {
+        let mut model = Model::new();
+        model.canvas = canvas();
+        model.art_meshes.push(quad_mesh("Back", 400.0));
+        model.art_meshes.push(quad_mesh("Front", 600.0));
+        let (ctx, mut ed) = editor_with(model);
+        ed.selected = Some(Sel::Mesh(0));
+        ed.edit_level = 2;
+        ed.deform_paths.insert((0, 2), vec![PathPin { tri: 0, w: [1.0 / 3.0; 3] }]);
+
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 426.0));
+        let mut time = 0.0;
+        // Triangle 0 vertices are (-0.8, -0.8), (0.8, -0.8), (0.8, 0.8)
+        let pin = screen_of(&ed, rect, 0.8 / 3.0, -0.8 / 3.0);
+        click_at(&ctx, &mut ed, rect, &mut time, pin);
+        assert_eq!(ed.selected, Some(Sel::Mesh(0)));
     }
 }

@@ -451,15 +451,8 @@ impl PtInput {
 pub fn point_tool(st: &mut PointState, inp: &PtInput, pts: &mut [Pos2], o: &PtOpts) -> PtOut {
     let ptr = inp.ptr;
     let (shift, alt) = (inp.shift, inp.alt);
-    // hits are judged where the button went down when a drag begins, or at the
-    // click position on a click
-    let at = if inp.drag_started {
-        inp.origin.or(ptr)
-    } else if inp.clicked {
-        inp.press.or(ptr)
-    } else {
-        ptr
-    };
+    // hits are judged where the button went down when a drag begins
+    let at = if inp.drag_started { inp.origin.or(ptr) } else { ptr };
     let weighted = !st.weights.is_empty();
     let reach = if weighted { 0.0 } else { o.reach };
     let near = at.and_then(|p| {
@@ -899,18 +892,12 @@ mod tests {
         // on a point
         point_tool(&mut st, &hover(pos2(1.0, 1.0)), &mut pts, &opts);
         assert!(st.hot && st.on_handle);
-        // clicking straight onto a point or box handle without hovering it
-        // first still marks on_handle in the same call
-        point_tool(&mut st, &hover(pos2(40.0, 60.0)), &mut pts, &opts);
-        assert!(!st.on_handle);
-        let click_pt = PtInput {
-            ptr: Some(pos2(40.0, 60.0)),
-            press: Some(pos2(1.0, 1.0)),
-            clicked: true,
-            ..PtInput::default()
-        };
-        point_tool(&mut st, &click_pt, &mut pts, &opts);
-        assert!(st.on_handle);
+        // on a box scale dot
+        point_tool(&mut st, &hover(pos2(50.0, 0.0)), &mut pts, &opts);
+        assert!(st.hot && st.on_handle);
+        // on the outer rotation band
+        point_tool(&mut st, &hover(pos2(50.0, -8.0)), &mut pts, &opts);
+        assert!(st.hot && st.on_handle);
     }
 
     #[test]
