@@ -6,6 +6,11 @@ authors.workspace = true
 repository.workspace = true
 edition.workspace = true
 license = "MIT"
+# README.md here is a working checklist, not a crate page
+readme = false
+exclude = ["README.md"]
+keywords = ["live2d", "vtuber", "ayatsuri2d", "serialization"]
+categories = ["encoding", "game-development"]
 
 [lints]
 workspace = true

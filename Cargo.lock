@@ -186,7 +186,6 @@ dependencies = [
  "log",
  "openmoc3",
  "serde_json",
- "tinypsd",
  "winresource",
 ]
 
@@ -198,6 +197,15 @@ dependencies = [
  "ayatsuri-format",
  "ayatsuri-import",
  "serde_bytes",
+]
+
+[[package]]
+name = "ayatsuri-cmo3"
+version = "0.6.6"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "libc",
 ]
 
 [[package]]
@@ -282,9 +290,9 @@ dependencies = [
 name = "ayatsuri-import"
 version = "0.6.6"
 dependencies = [
+ "ayatsuri-cmo3",
  "ayatsuri-core",
  "ayatsuri-format",
- "cmo3",
  "image",
  "log",
  "miniz_oxide 0.9.1",
@@ -293,7 +301,6 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tinypsd",
  "zip",
 ]
 
@@ -642,15 +649,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bde03770d3df201d4fb868f2c9c59e66a3e4e2bd06692a0fe701e7103c7e84d4"
 dependencies = [
  "error-code",
-]
-
-[[package]]
-name = "cmo3"
-version = "0.6.6"
-dependencies = [
- "crc32fast",
- "flate2",
- "libc",
 ]
 
 [[package]]
@@ -4044,10 +4042,6 @@ dependencies = [
  "weezl",
  "zune-jpeg",
 ]
-
-[[package]]
-name = "tinypsd"
-version = "0.1.0"
 
 [[package]]
 name = "tinystr"

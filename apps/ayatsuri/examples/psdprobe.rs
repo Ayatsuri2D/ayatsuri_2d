@@ -1,5 +1,8 @@
 // what tinypsd reports per layer, to debug the importer's filters
 #![forbid(unsafe_code)]
+
+use ayatsuri_import::tinypsd;
+
 fn main() -> Result<(), String> {
     let path = std::env::args().nth(1).ok_or("usage: psdprobe <file.psd>")?;
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;

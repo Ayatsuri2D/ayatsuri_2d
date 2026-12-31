@@ -1,6 +1,9 @@
 [package]
 name = "ayatsuri-import"
-description = "Imports foreign formats into the puppet model: .moc3 today, PSD later"
+description = "Loads Live2D .moc3 and the Cubism JSON files into the Ayatsuri2D puppet model; paint documents (PSD, Krita, Clip Studio) and .cmo3 behind a feature"
+readme = "README.md"
+keywords = ["live2d", "moc3", "vtuber", "psd", "ayatsuri2d"]
+categories = ["parser-implementations", "game-development"]
 version.workspace = true
 authors.workspace = true
 repository.workspace = true
@@ -15,7 +18,7 @@ default = ["documents"]
 # Paint documents (PSD, Krita, Clip Studio) and Cubism Editor projects
 # (cmo3), with the image, zip and XML crates they need. Off, the crate is
 # moc3 plus the Cubism JSON files only, which is what the C ABI compiles.
-documents = ["dep:tinypsd", "dep:zip", "dep:image", "dep:miniz_oxide", "dep:quick-xml", "dep:cmo3"]
+documents = ["dep:zip", "dep:image", "dep:miniz_oxide", "dep:quick-xml", "dep:cmo3"]
 
 [dependencies]
 ayatsuri-core = { workspace = true }
@@ -25,8 +28,8 @@ serde = { workspace = true }
 log = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# paint documents in: Photoshop through `psd`, Krita's zip through `zip`
-tinypsd = { path = "vendor/tinypsd", optional = true }
+# paint documents in: Photoshop through the `tinypsd` module, which has no
+# dependencies of its own; Krita's zip through `zip`
 zip = { version = "9", default-features = false, features = ["deflate"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 # Clip Studio tiles and Cubism project zips are deflate streams
@@ -34,4 +37,4 @@ miniz_oxide = { workspace = true, optional = true }
 # Cubism Editor projects keep their object graph as XML
 quick-xml = { version = "0.41", optional = true }
 # the Cubism project container and the Editor's number spelling
-cmo3 = { path = "../cmo3", optional = true }
+cmo3 = { package = "ayatsuri-cmo3", path = "../cmo3", version = "=0.6.6", optional = true }

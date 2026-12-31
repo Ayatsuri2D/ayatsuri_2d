@@ -25,6 +25,12 @@ mod physics3;
 mod psd_doc;
 #[cfg(feature = "documents")]
 mod sqlite;
+/// The Photoshop reader `from_psd` runs on: tinypsd by Matthias Varnholt
+/// (MIT), with PSB, Lab colour and fill opacity added. See
+/// `src/tinypsd/VENDORED.md`.
+#[cfg(feature = "documents")]
+#[rustfmt::skip]
+pub mod tinypsd;
 
 #[cfg(feature = "documents")]
 pub use layers::{AlphaBlend, Blend, ColorBlend, Document, Folder, Imported, Layer};

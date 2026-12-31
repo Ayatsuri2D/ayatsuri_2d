@@ -1,10 +1,10 @@
 //! The file sections, in the order they are stored: header, color mode data, image resources, layer and mask
 //! information, image data.
 
-use crate::decode::{SampleEncoding, expand_bits, samples_to_8bit, undo_prediction, unpack_bits};
-use crate::inflate::inflate;
-use crate::reader::Reader;
-use crate::{
+use super::decode::{SampleEncoding, expand_bits, samples_to_8bit, undo_prediction, unpack_bits};
+use super::inflate::inflate;
+use super::reader::Reader;
+use super::{
     ColorMode, Document, Error, ErrorCode, Image, Knot, Layer, LayerMask, LoadOptions, Path, PixelFormat, Point, Rect, SectionDivider,
     Subpath, VectorMask,
 };

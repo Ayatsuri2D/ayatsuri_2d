@@ -8,7 +8,8 @@ This repository is not uniformly licensed, deliberately.
     crates/format/LICENSE       MIT           the model types it runs
     crates/import/LICENSE       MIT           the loaders the C ABI uses
     crates/capi/LICENSE         Apache-2.0    the C ABI
-    crates/import/vendor/tinypsd/LICENSE  MIT  vendored PSD reader, see crates/import/vendor/VENDORED.md
+    crates/cmo3/LICENSE         MIT           the Cubism project reader and writer (ayatsuri-cmo3)
+    crates/import/src/tinypsd/LICENSE  MIT    PSD reader inside the import crate, see VENDORED.md beside it
 
 Screenshots in `docs/media` that show third-party artwork are not covered by
 any of these: the art belongs to its artist and is used with permission

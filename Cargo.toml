@@ -5,9 +5,7 @@ default-members = ["crates/*", "apps/*", "xtask"]
 # The Godot 3 addon's vendored binding crate is a dependency, not a member:
 # it keeps its upstream lints and build script as they are (see
 # crates/godot3/VENDORED.md).
-# tinypsd is vendored with PSB, Lab and fill opacity added (see
-# crates/import/vendor/VENDORED.md); excluded so it keeps its own lints.
-exclude = ["crates/godot3/vendor/gdnative-sys", "crates/import/vendor/tinypsd"]
+exclude = ["crates/godot3/vendor/gdnative-sys"]
 
 [workspace.package]
 version = "0.6.6"
@@ -21,16 +19,20 @@ homepage = "https://github.com/Ayatsuri2D/ayatsuri_2d"
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # internal
-ayatsuri-format = { path = "crates/format" }
-ayatsuri-core = { path = "crates/core" }
+# The crates that go to crates.io (format, core, import, openmoc3) carry a
+# version beside the path: cargo publishes the version and drops the path.
+# They are pinned exactly because they release in lockstep, so these lines
+# move with [workspace.package] version; a missed one fails the build.
+ayatsuri-format = { path = "crates/format", version = "=0.6.6" }
+ayatsuri-core = { path = "crates/core", version = "=0.6.6" }
 ayatsuri-render = { path = "crates/render" }
 ayatsuri-capi = { path = "crates/capi" }
 ayatsuri-editor = { path = "crates/editor" }
-ayatsuri-import = { path = "crates/import" }
+ayatsuri-import = { path = "crates/import", version = "=0.6.6" }
 ayatsuri-update = { path = "crates/update" }
 ayatsuri-pen = { path = "crates/pen" }
 ayatsuri-godot-plan = { path = "crates/godot-plan" }
-openmoc3 = { path = "crates/openmoc3" }
+openmoc3 = { path = "crates/openmoc3", version = "0.1.0" }
 
 # foundation
 serde = { version = "1", features = ["derive"] }

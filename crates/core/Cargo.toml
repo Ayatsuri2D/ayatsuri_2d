@@ -6,6 +6,9 @@ authors.workspace = true
 repository.workspace = true
 edition.workspace = true
 license = "MIT"
+readme = "README.md"
+keywords = ["live2d", "vtuber", "animation", "rigging", "ayatsuri2d"]
+categories = ["game-development", "graphics"]
 
 [lints]
 workspace = true

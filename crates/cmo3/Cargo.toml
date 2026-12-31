@@ -1,16 +1,24 @@
 [package]
-name = "cmo3"
+# `cmo3` on crates.io would claim the format's name; the library is still
+# `cmo3` in code (see [lib]).
+name = "ayatsuri-cmo3"
 version.workspace = true
 edition = "2024"
 license = "MIT"
 authors.workspace = true
 repository.workspace = true
 description = "Live2D Cubism .cmo3 reader and writer: the CAFF container and the main.xml model graph, re-emitted byte for byte"
+readme = "README.md"
+keywords = ["live2d", "cmo3", "cubism", "vtuber", "parser"]
+categories = ["parser-implementations"]
 
 [dependencies]
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 crc32fast = "1"
 libc = "0.2"
+
+[lib]
+name = "cmo3"
 
 [[bin]]
 name = "cmo3"

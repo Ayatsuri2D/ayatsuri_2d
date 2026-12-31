@@ -14,11 +14,11 @@
 //     RGBA, from a PSD or a PSB (large document);
 //   - fill opacity (Photoshop's second slider, `iOpa`) multiplies into the
 //     layer's opacity.
-// The crate is the vendored copy in `vendor/tinypsd` (see VENDORED.md).
+// It is the copy in `src/tinypsd` (see VENDORED.md there).
 
 use crate::ImportError;
 use crate::layers::{Blend, Document, Folder, Layer};
-use tinypsd::{LayerMask, LoadOptions, PixelFormat, Rect, SectionDivider, VectorMask};
+use crate::tinypsd::{self, LayerMask, LoadOptions, PixelFormat, Rect, SectionDivider, VectorMask};
 
 /// The biggest layer the reader will decode: 16384 x 16384 pixels, the
 /// texture pages' ceiling anyway. Guards against a hostile file asking

@@ -8,6 +8,7 @@ edition = "2021"
 license = "MIT"
 description = "A safe, allocation-free reader for Live2D .moc3 model files"
 repository = "https://github.com/Ayatsuri2D/ayatsuri_2d"
+readme = "README.md"
 keywords = ["live2d", "moc3", "vtuber", "parser"]
 categories = ["parser-implementations", "no-std"]
 

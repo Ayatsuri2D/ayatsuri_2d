@@ -10,6 +10,7 @@
 //! - built for untrusted files: every read is bounds checked and sizes are validated before anything is allocated
 //!
 //! ```no_run
+//! use ayatsuri_import::tinypsd;
 //! let document = tinypsd::load_file("character.psd", &tinypsd::LoadOptions::default())?;
 //! for layer in &document.layers {
 //!     // bottom to top, like photoshop stores them
@@ -23,7 +24,9 @@
 //!
 //! Format specification: <https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/>
 
-#![forbid(unsafe_code)]
+// Kept as upstream wrote it (see VENDORED.md): its own lint choices, not the
+// workspace's. Every read is still bounds checked by its `Reader`.
+#![allow(clippy::all, clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 #![warn(missing_docs)]
 
 mod decode;
@@ -445,7 +448,7 @@ mod tests {
     use super::*;
 
     mod vectors {
-        include!("../tests/zlib_vectors.rs");
+        include!("zlib_vectors.rs");
     }
 
     #[test]
