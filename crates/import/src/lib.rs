@@ -21,6 +21,7 @@ mod moc3_export;
 mod motion3;
 mod paramctrl3;
 mod physics3;
+mod pose3;
 #[cfg(feature = "documents")]
 mod psd_doc;
 #[cfg(feature = "documents")]
@@ -169,6 +170,7 @@ pub use moc3_export::{ExportVersion, VTS_NOTE, export_warnings, to_moc3};
 pub use motion3::{from_motion3, to_motion3};
 pub use paramctrl3::{from_paramctrl3, to_paramctrl3};
 pub use physics3::{cubism_json, from_physics3, to_physics3};
+pub use pose3::{from_pose3, to_pose3};
 
 use thiserror::Error;
 
@@ -192,6 +194,8 @@ pub enum ImportError {
     UnknownDeformerType { at: usize, value: i32 },
     #[error("physics3.json: {0}")]
     Physics(String),
+    #[error("pose3.json: {0}")]
+    Pose(String),
     #[error("exp3.json: {0}")]
     Expression(String),
     #[error("motion3.json: {0}")]

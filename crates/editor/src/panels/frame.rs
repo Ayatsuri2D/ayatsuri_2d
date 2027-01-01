@@ -2008,6 +2008,9 @@ impl EditorUi {
                             }
                         }
                     }
+                    if s.puppet.has_pose() {
+                        s.puppet.step_pose(dt);
+                    }
                     self.anim_applied = self.anim_time;
                     s.dirty = true;
                     posed = true;

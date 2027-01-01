@@ -271,6 +271,12 @@ pub fn prepare(s: &Session, dir: &Path, opt: &Options) -> Result<Job, String> {
         refs.insert("Physics".into(), json!(file));
     }
 
+    if let Some(pose) = &model.pose {
+        let file = format!("{name}.pose3.json");
+        job.add(dir.join(&file), &ayatsuri_import::to_pose3(pose));
+        refs.insert("Pose".into(), json!(file));
+    }
+
     // display info, so other editors show the names riggers gave things
     let cdi = json!({
         "Version": 3,
@@ -461,6 +467,48 @@ mod tests {
         )
         .unwrap();
         assert_eq!(back, smile);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pose_is_written_and_listed_when_present() {
+        use ayatsuri_format::model::{Binding, Part, PoseGroup, PosePart, PoseRig};
+        let mut s = session(&["ParamEyeLOpen"]);
+        let mut m = s.puppet.model().clone();
+        m.parts.push(Part {
+            id: "PartArmA".into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        m.pose = Some(PoseRig {
+            fade_in_time: 0.5,
+            groups: vec![PoseGroup {
+                parts: vec![PosePart { id: "PartArmA".into(), link: Vec::new() }],
+            }],
+        });
+        s.puppet = ayatsuri_core::Puppet::new(m);
+        let dir = std::env::temp_dir().join(format!("ayatsuri-exp-pose-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let opt = Options {
+            name: "t".into(),
+            version: ayatsuri_import::ExportVersion::DEFAULT,
+            physics: false,
+            motions: false,
+            expressions: false,
+            texture_size: None,
+        };
+        export(&s, &dir, &opt).unwrap();
+        let model3 = std::fs::read_to_string(dir.join("t.model3.json")).unwrap();
+        assert!(model3.contains("\"Pose\": \"t.pose3.json\""), "{model3}");
+        let back =
+            ayatsuri_import::from_pose3(&std::fs::read(dir.join("t.pose3.json")).unwrap()).unwrap();
+        assert_eq!(back, s.puppet.model().pose.clone().unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 

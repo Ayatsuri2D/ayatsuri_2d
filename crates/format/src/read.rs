@@ -420,6 +420,50 @@ mod tests {
     }
 
     #[test]
+    fn pose_round_trips_and_older_models_decode_without_it() {
+        use crate::model::{Model, PoseGroup, PosePart, PoseRig};
+        let mut with = Model::new();
+        with.pose = Some(PoseRig {
+            fade_in_time: 0.4,
+            groups: vec![PoseGroup {
+                parts: vec![
+                    PosePart { id: "PartArmA".into(), link: vec!["PartHandA".into()] },
+                    PosePart { id: "PartArmB".into(), link: Vec::new() },
+                ],
+            }],
+        });
+        let payload = AomPayload { model: with.clone(), ..AomPayload::default() };
+        let back = crate::read::read(&crate::writer::write(&payload).unwrap()).unwrap();
+        assert_eq!(back.model.pose, with.pose);
+
+        // Older Model serialized without the trailing `pose` field, by name and
+        // by position.
+        #[derive(serde::Serialize, Default)]
+        struct OldModel {
+            canvas: crate::model::Canvas,
+            parameters: Vec<crate::model::Parameter>,
+            parts: Vec<crate::model::Part>,
+            deformers: Vec<crate::model::Deformer>,
+            art_meshes: Vec<crate::model::ArtMesh>,
+            glues: Vec<crate::model::Glue>,
+            draw_groups: Vec<crate::model::DrawGroup>,
+            clip_groups: Vec<crate::model::ClipGroup>,
+            physics: Option<crate::model::PhysicsRig>,
+            art_paths: Vec<crate::model::ArtPath>,
+            art_path_colors: Vec<[u8; 4]>,
+            art_path_page: Option<u32>,
+            original_shapes: Vec<crate::model::OriginalShape>,
+            ik: Vec<crate::model::IkConstraint>,
+            bone_switches: Vec<crate::model::BoneSwitch>,
+        }
+        let old = OldModel::default();
+        for raw in [rmp_serde::to_vec_named(&old).unwrap(), rmp_serde::to_vec(&old).unwrap()] {
+            let decoded: Model = rmp_serde::from_slice(&raw).unwrap();
+            assert!(decoded.pose.is_none());
+        }
+    }
+
+    #[test]
     fn rejects_garbage() {
         assert!(crate::read::read(b"not an aom").is_err());
     }

@@ -713,6 +713,7 @@ pub fn from_moc3(bytes: &[u8]) -> Result<Model, ImportError> {
         clip_groups: Vec::new(),
         ik: Vec::new(),
         bone_switches: Vec::new(),
+        pose: None,
     };
     read_blend_shapes(&moc, &mut model, &coords, &m_pos_begin);
     Ok(model)

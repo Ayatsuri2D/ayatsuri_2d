@@ -66,6 +66,12 @@ struct GroupSim {
     /// The angle inputs' sum at the last step, in degrees: how far the
     /// pendulum's frame is tilted, which the dialog draws as its cross.
     tilt: f32,
+    /// Previous render frame's folded inputs, so fixed substeps interpolate
+    /// across variable frame times instead of jumping in a sawtooth pattern.
+    prev_tx: f32,
+    prev_ty: f32,
+    prev_ta: f32,
+    has_prev_input: bool,
 }
 
 /// Quiet steps in a row that count as at rest: half a second at 60 Hz.
@@ -152,6 +158,10 @@ impl Physics {
             groups.push(GroupSim {
                 rig_index,
                 tilt: 0.0,
+                prev_tx: 0.0,
+                prev_ty: 0.0,
+                prev_ta: 0.0,
+                has_prev_input: false,
                 inputs: g
                     .inputs
                     .iter()
@@ -265,6 +275,7 @@ impl Physics {
                 n.pos = at;
                 n.prev = at;
             }
+            g.has_prev_input = false;
         }
         self.acc = 0.0;
         self.quiet = SETTLE;
@@ -303,42 +314,58 @@ impl Physics {
         if changed {
             self.quiet = 0;
         }
-        self.acc += dt.clamp(0.0, 0.25);
-        let mut steps = 0;
+        let acc_before = self.acc;
+        let dt_c = dt.clamp(0.0, 0.25);
+        self.acc += dt_c;
+        let mut steps = 0usize;
         while self.acc >= self.step && steps < 8 {
             self.acc -= self.step;
             steps += 1;
-            for g in &mut self.groups {
-                if !g.enabled {
-                    continue;
-                }
-                // fold the inputs into an anchor translation and a tilt
-                let (mut tx, mut ty, mut ta) = (0.0f32, 0.0f32, 0.0f32);
-                for i in &g.inputs {
-                    let (min, max, default) = meta_of(i.param);
-                    // rigs feed outputs back in as inputs on purpose (soft
-                    // follow); with radian outputs the loop gain stays under
-                    // one, so reading the live value decays instead of
-                    // blowing up
-                    let v = normalize(
-                        values.get(i.param).copied().unwrap_or(default),
-                        min,
-                        max,
-                        i.norm,
-                    ) * i.sign
+        }
+        for g in &mut self.groups {
+            if !g.enabled {
+                continue;
+            }
+            // fold the current render frame's inputs into an anchor
+            // translation and a tilt
+            let (mut tx, mut ty, mut ta) = (0.0f32, 0.0f32, 0.0f32);
+            for i in &g.inputs {
+                let (min, max, default) = meta_of(i.param);
+                // rigs feed outputs back in as inputs on purpose (soft
+                // follow); with radian outputs the loop gain stays under
+                // one, so reading the live value decays instead of
+                // blowing up
+                let v =
+                    normalize(values.get(i.param).copied().unwrap_or(default), min, max, i.norm)
+                        * i.sign
                         * i.weight;
-                    match i.kind {
-                        PhysicsIo::X => tx += v,
-                        PhysicsIo::Y => ty += v,
-                        PhysicsIo::Angle => ta += v,
-                    }
+                match i.kind {
+                    PhysicsIo::X => tx += v,
+                    PhysicsIo::Y => ty += v,
+                    PhysicsIo::Angle => ta += v,
                 }
-                g.tilt = ta;
-                let rad = ta.to_radians();
+            }
+            if !g.has_prev_input {
+                g.prev_tx = tx;
+                g.prev_ty = ty;
+                g.prev_ta = ta;
+                g.has_prev_input = true;
+            }
+            for s in 1..=steps {
+                let frac = if dt_c > 1e-6 {
+                    ((s as f32 * self.step - acc_before) / dt_c).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                let tx_s = g.prev_tx + (tx - g.prev_tx) * frac;
+                let ty_s = g.prev_ty + (ty - g.prev_ty) * frac;
+                let ta_s = g.prev_ta + (ta - g.prev_ta) * frac;
+                g.tilt = ta_s;
+                let rad = ta_s.to_radians();
                 let (sin, cos) = rad.sin_cos();
                 if let Some(anchor) = g.nodes.first_mut() {
                     anchor.prev = anchor.pos;
-                    anchor.pos = V2 { x: tx, y: ty };
+                    anchor.pos = V2 { x: tx_s, y: ty_s };
                 }
                 for i in 1..g.nodes.len() {
                     let parent = g.nodes.get(i - 1).map(|n| n.pos).unwrap_or_default();
@@ -378,6 +405,9 @@ impl Physics {
                     n.pos = next;
                 }
             }
+            g.prev_tx = tx;
+            g.prev_ty = ty;
+            g.prev_ta = ta;
         }
         // computed values refresh on stepped frames; the application runs
         // every frame regardless, or the raw app-written inputs leak through
@@ -560,6 +590,52 @@ mod tests {
         assert_eq!(quiet_mid_swing, 0, "reported settled while still swinging");
         let at = settled_at.expect("the swing settles within 30 s");
         assert!(at > 240 / 10, "settled implausibly fast, after {at} frames");
+    }
+
+    #[test]
+    fn variable_frame_times_stay_smooth_like_fixed_60hz() {
+        let run = |dts: &[f32]| -> (usize, f32) {
+            let mut p = crate::Puppet::new(rig());
+            let mut t = 0.0f32;
+            let mut prev = p.value(1);
+            let mut prev_sign = 0i8;
+            let mut flips = 0usize;
+            let mut peak = 0.0f32;
+            for f in 0..360 {
+                let dt = dts[f % dts.len()];
+                t += dt;
+                p.set_value(0, (t * 2.0).sin() * 10.0);
+                p.step_physics(dt);
+                let cur = p.value(1);
+                let d = cur - prev;
+                peak = peak.max(cur.abs());
+                let s = if d > 1e-3 {
+                    1
+                } else if d < -1e-3 {
+                    -1
+                } else {
+                    0
+                };
+                if s != 0 && prev_sign != 0 && s != prev_sign {
+                    flips += 1;
+                }
+                if s != 0 {
+                    prev_sign = s;
+                }
+                prev = cur;
+            }
+            (flips, peak)
+        };
+        let (fixed_flips, fixed_peak) = run(&[1.0 / 60.0]);
+        let (var_flips, var_peak) = run(&[0.007, 0.008, 0.017]);
+        assert!(
+            var_flips <= fixed_flips + 2,
+            "variable dt jittered: var_flips={var_flips}, fixed_flips={fixed_flips}"
+        );
+        assert!(
+            (var_peak - fixed_peak).abs() < fixed_peak.max(0.01) * 0.5,
+            "variable dt peak diverged: var_peak={var_peak}, fixed_peak={fixed_peak}"
+        );
     }
 
     /// The dialog's cross turns by what the angle inputs add up to.

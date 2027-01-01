@@ -162,6 +162,29 @@ pub fn to_physics3(rig: &ayatsuri_format::model::PhysicsRig) -> Vec<u8> {
         .groups
         .iter()
         .map(|g| {
+            let mut ax = 0.0f32;
+            let mut ay = 0.0f32;
+            let vertices: Vec<_> = g
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(idx, n)| {
+                    let (px, py) = if idx == 0 {
+                        (0.0, 0.0)
+                    } else {
+                        ax += n.x;
+                        ay += n.y;
+                        (ax, ay)
+                    };
+                    json!({
+                        "Position": {"X": px, "Y": py},
+                        "Mobility": n.mobility,
+                        "Delay": n.delay,
+                        "Acceleration": n.acceleration,
+                        "Radius": n.radius,
+                    })
+                })
+                .collect();
             json!({
                 "Id": g.id,
                 "Input": g.inputs.iter().map(|i| json!({
@@ -178,13 +201,7 @@ pub fn to_physics3(rig: &ayatsuri_format::model::PhysicsRig) -> Vec<u8> {
                     "Type": match o.kind { PhysicsIo::Angle => "Angle", PhysicsIo::Y => "Y", _ => "X" },
                     "Reflect": o.reflect,
                 })).collect::<Vec<_>>(),
-                "Vertices": g.nodes.iter().map(|n| json!({
-                    "Position": {"X": n.x, "Y": n.y},
-                    "Mobility": n.mobility,
-                    "Delay": n.delay,
-                    "Acceleration": n.acceleration,
-                    "Radius": n.radius,
-                })).collect::<Vec<_>>(),
+                "Vertices": vertices,
                 "Normalization": {
                     "Position": {"Minimum": g.norm_position.min, "Default": g.norm_position.default, "Maximum": g.norm_position.max},
                     "Angle": {"Minimum": g.norm_angle.min, "Default": g.norm_angle.default, "Maximum": g.norm_angle.max},
@@ -270,15 +287,31 @@ pub fn from_physics3(bytes: &[u8]) -> Result<PhysicsRig, ImportError> {
             .find(|d| d.id == setting.id)
             .map(|d| d.name.clone())
             .unwrap_or_default();
+        let mut prev_x = 0.0f32;
+        let mut prev_y = 0.0f32;
         let nodes: Vec<PhysicsNode> = setting
             .vertices
             .into_iter()
             .take(MAX_PER_GROUP)
-            .map(|v| {
+            .enumerate()
+            .map(|(idx, v)| {
                 let p = v.position.unwrap_or_default();
+                let px = finite(p.x, 0.0);
+                let py = finite(p.y, 0.0);
+                let (x, y) = if idx == 0 {
+                    prev_x = px;
+                    prev_y = py;
+                    (0.0, 0.0)
+                } else {
+                    let dx = px - prev_x;
+                    let dy = py - prev_y;
+                    prev_x = px;
+                    prev_y = py;
+                    (dx, dy)
+                };
                 PhysicsNode {
-                    x: finite(p.x, 0.0),
-                    y: finite(p.y, 0.0),
+                    x,
+                    y,
                     mobility: finite(v.mobility, 1.0).clamp(0.0, 1.0),
                     delay: finite(v.delay, 1.0).clamp(0.0, 10.0),
                     acceleration: finite(v.acceleration, 1.0).clamp(0.0, 100.0),
@@ -368,6 +401,32 @@ mod cubism_json_tests {
         assert!(!text.contains("\"Weight\": 100.0"), "{text}");
         let first_key = text.find("\"Version\"").unwrap();
         assert!(first_key < text.find("\"Meta\"").unwrap());
+    }
+
+    #[test]
+    fn cumulative_vertex_positions_convert_to_relative_and_back() {
+        let src = br#"{"Version":3,"Meta":{"Fps":60,"EffectiveForces":{"Gravity":{"X":0,"Y":-1},"Wind":{"X":0,"Y":0}}},
+            "PhysicsSettings":[{"Id":"Chain",
+              "Input":[],
+              "Output":[],
+              "Vertices":[
+                {"Position":{"X":0,"Y":0},"Mobility":1,"Delay":1,"Acceleration":1,"Radius":10},
+                {"Position":{"X":0,"Y":10},"Mobility":0.9,"Delay":0.85,"Acceleration":1.2,"Radius":10},
+                {"Position":{"X":0,"Y":20},"Mobility":0.9,"Delay":0.85,"Acceleration":1.2,"Radius":10},
+                {"Position":{"X":0,"Y":30},"Mobility":0.9,"Delay":0.85,"Acceleration":1.2,"Radius":10}
+              ],
+              "Normalization":{"Position":{"Minimum":-10,"Default":0,"Maximum":10},"Angle":{"Minimum":-10,"Default":0,"Maximum":10}}}]}"#;
+        let rig = from_physics3(src).unwrap();
+        let ys: Vec<f32> = rig.groups[0].nodes.iter().map(|n| n.y).collect();
+        assert_eq!(ys, vec![0.0, 10.0, 10.0, 10.0]);
+        let exported: serde_json::Value = serde_json::from_slice(&to_physics3(&rig)).unwrap();
+        let out_ys: Vec<f64> = exported["PhysicsSettings"][0]["Vertices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["Position"]["Y"].as_f64().unwrap())
+            .collect();
+        assert_eq!(out_ys, vec![0.0, 10.0, 20.0, 30.0]);
     }
 
     #[test]

@@ -4914,6 +4914,7 @@ mod tests {
             clip_groups: Vec::new(),
             ik: Vec::new(),
             bone_switches: Vec::new(),
+            pose: None,
         }
     }
 
