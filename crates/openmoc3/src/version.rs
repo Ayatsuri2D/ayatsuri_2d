@@ -49,11 +49,7 @@ impl Version {
     /// Size of the count info table in bytes. v5 doubled it to make room for
     /// the blend-shape counts.
     pub fn count_table_bytes(self) -> usize {
-        if self >= Version::V5_00 {
-            256
-        } else {
-            128
-        }
+        if self >= Version::V5_00 { 256 } else { 128 }
     }
 
     /// Highest slot index that carries meaning in this version. Slots above it

@@ -321,7 +321,7 @@ impl<'a> I32s<'a> {
         read_i32(self.bytes, i.checked_mul(4)?)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = i32> + 'a {
+    pub fn iter(&self) -> impl Iterator<Item = i32> + 'a + use<'a> {
         let bytes = self.bytes;
         (0..self.len()).filter_map(move |i| read_i32(bytes, i.saturating_mul(4)))
     }
@@ -346,7 +346,7 @@ impl<'a> F32s<'a> {
         Some(f32::from_bits(read_u32(self.bytes, i.checked_mul(4)?)?))
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = f32> + 'a {
+    pub fn iter(&self) -> impl Iterator<Item = f32> + 'a + use<'a> {
         let bytes = self.bytes;
         (0..self.len())
             .filter_map(move |i| read_u32(bytes, i.saturating_mul(4)).map(f32::from_bits))

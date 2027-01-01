@@ -4,7 +4,7 @@
 //! carry no length: a section runs to the next DISTINCT offset in the table,
 //! and the leftover is alignment padding, always under 64 bytes.
 
-use crate::{read_u32, Error, Version};
+use crate::{Error, Version, read_u32};
 
 /// Where the table starts.
 pub const SOT_OFFSET: usize = 0x40;
@@ -116,10 +116,11 @@ pub fn extent_of(sot: &Sot<'_>, slot: usize, file_len: u32) -> Option<Extent> {
     }
     let mut end = file_len;
     for i in 0..sot.len() {
-        if let Some(o) = sot.get(i) {
-            if o > offset && o < end {
-                end = o;
-            }
+        if let Some(o) = sot.get(i)
+            && o > offset
+            && o < end
+        {
+            end = o;
         }
     }
     Some(Extent { offset, size: end.saturating_sub(offset) })

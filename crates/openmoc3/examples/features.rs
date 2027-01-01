@@ -7,7 +7,7 @@
 // file go through `get`, and plain arithmetic on them is fine here
 #![allow(clippy::arithmetic_side_effects)]
 
-use openmoc3::{slot, Moc3};
+use openmoc3::{Moc3, slot};
 
 fn main() -> Result<(), String> {
     let path = std::env::args().nth(1).ok_or("usage: features <model.moc3>")?;

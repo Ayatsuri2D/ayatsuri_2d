@@ -3,7 +3,7 @@
 //!
 //!     cargo run -p openmoc3 --example verify -- model.moc3
 
-use openmoc3::{slot, Moc3};
+use openmoc3::{Moc3, slot};
 
 fn main() -> Result<(), String> {
     let path = std::env::args().nth(1).ok_or("usage: verify <model.moc3>")?;

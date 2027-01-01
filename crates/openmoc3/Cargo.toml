@@ -1,8 +1,8 @@
 [package]
 name = "openmoc3"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Ayatsuri2D contributors"]
-edition = "2021"
+edition = "2024"
 # MIT only, not the usual MIT/Apache dual: portions derive from
 # PurismCore, which is MIT. See NOTICE.
 license = "MIT"

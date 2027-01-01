@@ -7,7 +7,7 @@
 //! equal `part_keyforms`, and `art_meshes` equals `draw_group_objects`. That is
 //! coincidence. Never infer one from another.
 
-use crate::{read_i32, Error};
+use crate::{Error, read_i32};
 
 /// Highest count that still cannot overflow `count * 64` in a `u32`. A hostile
 /// file will try both a negative count and a huge one.
@@ -77,8 +77,46 @@ impl Counts {
             }
             *out = raw;
         }
-        let [parts, deformers, warp_deformers, rotation_deformers, art_meshes, parameters, part_keyforms, warp_deformer_keyforms, rotation_deformer_keyforms, art_mesh_keyforms, keyform_positions, parameter_binding_indices, keyform_bindings, parameter_bindings, keys, uvs, position_indices, drawable_masks, draw_order_groups, draw_order_group_objects, glue, glue_info, glue_keyforms, keyform_multiply_colors, keyform_screen_colors, blend_shape_parameter_bindings, blend_shape_keyform_bindings, blend_shapes_warp_deformers, blend_shapes_art_meshes, blend_shape_constraint_indices, blend_shape_constraints, blend_shape_constraint_values, blend_shapes_parts, blend_shapes_rotation_deformers, blend_shapes_glue, offscreens, offscreen_keyforms, blend_shapes_offscreens] =
-            v;
+        let [
+            parts,
+            deformers,
+            warp_deformers,
+            rotation_deformers,
+            art_meshes,
+            parameters,
+            part_keyforms,
+            warp_deformer_keyforms,
+            rotation_deformer_keyforms,
+            art_mesh_keyforms,
+            keyform_positions,
+            parameter_binding_indices,
+            keyform_bindings,
+            parameter_bindings,
+            keys,
+            uvs,
+            position_indices,
+            drawable_masks,
+            draw_order_groups,
+            draw_order_group_objects,
+            glue,
+            glue_info,
+            glue_keyforms,
+            keyform_multiply_colors,
+            keyform_screen_colors,
+            blend_shape_parameter_bindings,
+            blend_shape_keyform_bindings,
+            blend_shapes_warp_deformers,
+            blend_shapes_art_meshes,
+            blend_shape_constraint_indices,
+            blend_shape_constraints,
+            blend_shape_constraint_values,
+            blend_shapes_parts,
+            blend_shapes_rotation_deformers,
+            blend_shapes_glue,
+            offscreens,
+            offscreen_keyforms,
+            blend_shapes_offscreens,
+        ] = v;
         Ok(Self {
             parts,
             deformers,
