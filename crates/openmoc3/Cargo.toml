@@ -1,6 +1,6 @@
 [package]
 name = "openmoc3"
-version = "0.1.1"
+version = "1.0.0"
 authors = ["Ayatsuri2D contributors"]
 edition = "2024"
 # MIT only, not the usual MIT/Apache dual: portions derive from

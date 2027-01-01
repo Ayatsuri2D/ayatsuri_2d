@@ -32,7 +32,7 @@ ayatsuri-import = { path = "crates/import", version = "=0.6.6" }
 ayatsuri-update = { path = "crates/update" }
 ayatsuri-pen = { path = "crates/pen" }
 ayatsuri-godot-plan = { path = "crates/godot-plan" }
-openmoc3 = { path = "crates/openmoc3", version = "0.1.0" }
+openmoc3 = { path = "crates/openmoc3", version = "1.0.0" }
 
 # foundation
 serde = { version = "1", features = ["derive"] }
